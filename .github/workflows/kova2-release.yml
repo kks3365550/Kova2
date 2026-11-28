@@ -182,5 +182,5 @@ jobs:
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" --generate-notes \
-              --verify-tag --repo "$GITHUB_REPOSITORY"
+              --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
           fi
