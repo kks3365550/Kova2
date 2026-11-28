@@ -1235,6 +1235,12 @@ pub(crate) fn wire(w: &MainWindow) {
     {
         let weak = w.as_weak();
         w.on_build_pe_iso(move |iso_out, drivers_dir| {
+            if app_locked() {
+                if let Some(w) = weak.upgrade() {
+                    w.set_pe_text(LOCKED_MSG.into());
+                }
+                return;
+            }
             let iso_out = iso_out.trim().to_string();
             let drivers_dir = drivers_dir.trim().to_string();
             let weak = weak.clone();
@@ -1255,6 +1261,12 @@ pub(crate) fn wire(w: &MainWindow) {
 
         let weak = w.as_weak();
         w.on_export_drivers(move || {
+            if app_locked() {
+                if let Some(w) = weak.upgrade() {
+                    w.set_pe_text(LOCKED_MSG.into());
+                }
+                return;
+            }
             let weak = weak.clone();
             let start_msg = "현재 PC 드라이버 자동 수집(덤프) 중… (DISM)";
             if let Some(w) = weak.upgrade() {
