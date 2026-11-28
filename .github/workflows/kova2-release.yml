@@ -119,7 +119,9 @@ jobs:
           $zip = Join-Path (Get-Location) ("dist/release_" + $tag + ".zip")
           $keyPath = Join-Path $env:RUNNER_TEMP "kova2_release_priv.pem"
           try {
-            [IO.File]::WriteAllText($keyPath, $env:KOVA2_RELEASE_PRIV_PEM, [Text.UTF8Encoding]::new($false))
+            # UTF-16 파일 내용을 그대로 붙여넣은 경우의 NUL 문자·BOM·CR 을 제거해 정상 PEM 으로 쓴다
+            $pem = ($env:KOVA2_RELEASE_PRIV_PEM -replace "[\u0000\uFEFF\r]", "").Trim() + "`n"
+            [IO.File]::WriteAllText($keyPath, $pem, [Text.UTF8Encoding]::new($false))
             cargo run --release --locked -q -p kova-core --example sign_release -- sign $zip $keyPath $tag
             if ($LASTEXITCODE -ne 0) { throw "Release signing failed with exit code $LASTEXITCODE" }
             if (-not (Test-Path ($zip + ".sig")) -or -not (Test-Path ($zip + ".sig2"))) {
