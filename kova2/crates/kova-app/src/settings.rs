@@ -1290,6 +1290,12 @@ pub(crate) fn wire(w: &MainWindow) {
 
         let weak = w.as_weak();
         w.on_run_drill(move || {
+            if app_locked() {
+                if let Some(w) = weak.upgrade() {
+                    w.set_diag_text(LOCKED_MSG.into());
+                }
+                return;
+            }
             let weak = weak.clone();
             if let Some(w) = weak.upgrade() {
                 w.set_diag_text(
