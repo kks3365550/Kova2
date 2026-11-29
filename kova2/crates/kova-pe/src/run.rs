@@ -1070,3 +1070,81 @@ exit
     }
     (Some(image), 0, is_auto)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kova_pe_run_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn image_file_needs_real_file_with_qblk_extension() {
+        let d = scratch("img");
+        let plain = d.join("a.qblk");
+        let enc = d.join("B.QBLK.ENC");
+        let txt = d.join("c.txt");
+        let dir = d.join("dir.qblk");
+        std::fs::write(&plain, b"x").unwrap();
+        std::fs::write(&enc, b"x").unwrap();
+        std::fs::write(&txt, b"x").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(is_image_file(&plain));
+        assert!(is_image_file(&enc), "대소문자와 .enc 는 허용");
+        assert!(!is_image_file(&txt));
+        assert!(!is_image_file(&dir), "폴더는 이미지가 아니다");
+        assert!(!is_image_file(&d.join("missing.qblk")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn image_match_by_name_or_path_suffix() {
+        let p = Path::new(r"D:\Kova\images\a.qblk");
+        assert!(image_matches(p, "a.qblk"));
+        assert!(image_matches(p, "  A.QBLK  "));
+        assert!(image_matches(p, r"images\a.qblk"));
+        assert!(image_matches(p, "images/a.qblk"));
+        assert!(image_matches(p, r"\Kova\images\a.qblk"));
+        assert!(image_matches(p, r"D:\Kova\images\a.qblk"));
+        assert!(!image_matches(p, ""));
+        assert!(!image_matches(p, "   "));
+        assert!(!image_matches(p, "b.qblk"));
+        assert!(!image_matches(p, r"other\a.qblk"));
+        assert!(
+            !image_matches(p, r"ages\a.qblk"),
+            "폴더 이름 일부만 겹치면 안 된다"
+        );
+    }
+
+    #[test]
+    fn local_image_path_is_left_alone() {
+        let p = Path::new(r"C:\Kova\a.qblk");
+        assert_eq!(restore_source_path(p, &[]), p.to_path_buf());
+    }
+
+    #[test]
+    fn mapped_share_image_path_becomes_unc() {
+        let shares = vec![('Q', r"\\srv\share\".to_string())];
+        let p = Path::new(r"Q:\imgs\a.qblk");
+        assert_eq!(
+            restore_source_path(p, &shares),
+            PathBuf::from(r"\\srv\share\imgs\a.qblk")
+        );
+        let root = Path::new(r"Q:\");
+        assert_eq!(
+            restore_source_path(root, &shares),
+            PathBuf::from(r"\\srv\share")
+        );
+    }
+
+    #[test]
+    fn drive_letter_is_uppercased_and_required() {
+        assert_eq!(drive_of(Path::new(r"d:\x")), Some('D'));
+        assert_eq!(drive_of(Path::new(r"\\srv\share")), None);
+        assert_eq!(drive_of(Path::new("1:")), None);
+    }
+}
