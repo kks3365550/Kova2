@@ -76,6 +76,7 @@ export component MainWindow inherits Window {
     in-out property <string> pick-error;
     in property <string> alert-text;
     in property <[ProfileRow]> profiles;
+    in property <string> next-backup: "";
     in property <[SnapRow]> snapshots;
     in property <[AlertRow]> alerts;
     in property <[string]> setting-lines;
@@ -332,7 +333,7 @@ export component MainWindow inherits Window {
     out property <color> hero-tone: !service-ok ? Theme.danger : profiles.length == 0 ? Theme.accent : alert-text != "" ? Theme.warn : Theme.ok;
     out property <string> hero-title: !service-ok ? "백업 프로그램이 꺼져 있습니다" : profiles.length == 0 ? "아직 백업이 설정되지 않았습니다" : alert-text != "" ? "확인이 필요한 문제가 있습니다" : "내 파일이 안전하게 보호되고 있습니다";
     out property <string> hero-pill: !service-ok ? "꺼짐" : profiles.length == 0 ? "설정 필요" : alert-text != "" ? "확인 필요" : "안전해요";
-    out property <string> hero-sub: !service-ok ? "컴퓨터를 다시 시작해 보세요. 계속되면 Kova를 다시 설치하세요." : profiles.length == 0 ? "아래 세 단계만 따라 하면 끝납니다." : alert-text != "" ? "왼쪽의 '알림'을 눌러 내용을 확인하세요." : "마지막 백업: " + (snapshots.length > 0 ? snapshots[0].when : "아직 없음");
+    out property <string> hero-sub: !service-ok ? "컴퓨터를 다시 시작해 보세요. 계속되면 Kova를 다시 설치하세요." : profiles.length == 0 ? "아래 세 단계만 따라 하면 끝납니다." : alert-text != "" ? "왼쪽의 '알림'을 눌러 내용을 확인하세요." : "마지막 백업: " + (snapshots.length > 0 ? snapshots[0].when : "아직 없음") + (next-backup != "" ? "  ·  다음 예정: " + next-backup : "");
 
     // 창이 좁거나 낮을 때 배치를 바꾸는 기준. 레이아웃 바인딩 순환을 피하려고 크기가 바뀔 때 갱신한다
     property <bool> compact;
@@ -706,6 +707,12 @@ export component MainWindow inherits Window {
                                     overflow: elide;
                                     horizontal-stretch: 1;
                                 }
+                                if r.eta != "": Text {
+                                    text: r.eta;
+                                    color: Theme.muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
                                 Badge {
                                     text: r.pct + "%";
                                     tone: Theme.accent;
@@ -996,6 +1003,7 @@ export component MainWindow inherits Window {
                             Btn { text: "← 홈으로 돌아가기"; clicked => { root.page = 0; } }
                             Heading { text: "사용자 정의 맞춤 백업 프로파일"; vertical-alignment: center; }
                         }
+                        Hint { text: "프로파일: 무엇을(원본) 어디에(저장소) 언제 백업할지 정해 둔 한 묶음입니다. 하나만 있어도 충분합니다."; }
 
                         // Existing Profiles Card
                         Card {
@@ -1304,6 +1312,7 @@ export component MainWindow inherits Window {
                                     color: Theme.muted;
                                     font-size: 13px;
                                 }
+                                Hint { text: "스냅샷: 백업 한 번이 남긴 그 시점의 파일 상태입니다. 저장소: 백업이 쌓이는 폴더입니다."; }
                             }
                         }
 
@@ -1434,7 +1443,7 @@ export component MainWindow inherits Window {
                                     Btn { text: "← 목록으로"; clicked => { root.browse-open = false; root.browse-confirm = false; } }
                                     Btn { text: "상위 폴더"; clicked => { root.browse-up(); } }
                                     Text { text: root.browse-title + "  /  " + root.browse-dir; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                    bq := Field { placeholder: "파일 검색"; width: 180px; }
+                                    bq := Field { placeholder: "파일 검색"; width: 180px; accepted => { root.browse-search(bq.text); } }
                                     Btn { text: "검색"; clicked => { root.browse-search(bq.text); } }
                                 }
                             }
@@ -1525,7 +1534,7 @@ export component MainWindow inherits Window {
                                 spacing: 8px;
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Field { text <=> root.global-query; placeholder: "전체 스냅샷 통합 파일 검색 (파일명·초성 지원, 예: 보고서 / ㅂㄱㅅ)"; horizontal-stretch: 1; }
+                                    Field { text <=> root.global-query; placeholder: "전체 스냅샷 통합 파일 검색 (파일명·초성 지원, 예: 보고서 / ㅂㄱㅅ)"; horizontal-stretch: 1; accepted => { root.global-search(root.global-query); } }
                                     Btn { text: "전체 검색"; kind: 1; clicked => { root.global-search(root.global-query); } }
                                 }
                                 if root.global-status != "": Hint { text: root.global-status; }
@@ -1979,7 +1988,7 @@ export component MainWindow inherits Window {
                                         overflow: elide;
                                         horizontal-stretch: 1;
                                     }
-                                    ibq := Field { placeholder: "이미지 내부 검색"; width: 170px; }
+                                    ibq := Field { placeholder: "이미지 내부 검색"; width: 170px; accepted => { root.img-browse-search(ibq.text); } }
                                     Btn { text: "검색"; clicked => { root.img-browse-search(ibq.text); } }
                                 }
 
@@ -2458,7 +2467,7 @@ export component MainWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     Text { text: "마스터 관리자 암호"; color: Theme.text; font-size: 13px; width: 210px; vertical-alignment: center; }
-                                    Field { text <=> root.form-lock-cur; placeholder: "현재 암호"; secret: true; horizontal-stretch: 1; }
+                                    Field { text <=> root.form-lock-cur; placeholder: "현재 암호"; secret: true; horizontal-stretch: 1; accepted => { root.unlock-app(root.form-lock-cur); } }
                                     Btn { text: "잠금 해제"; clicked => { root.unlock-app(root.form-lock-cur); } }
                                 }
                                 HorizontalLayout {

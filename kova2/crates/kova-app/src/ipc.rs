@@ -20,6 +20,31 @@ pub(crate) struct RunInfo {
     pub current: String,
     pub cancellable: bool,
     pub kind: String,
+    /// 작업이 시작된 시각(남은 시간 추정용).
+    pub started: std::time::Instant,
+    /// 남은 시간 문구("약 3분 남음"). 아직 추정할 수 없으면 빈 문자열.
+    pub eta: String,
+}
+
+/// 걸린 시간과 진행률로 남은 시간을 추정해 사람이 읽을 문구로 돌려준다.
+/// 진행률이 너무 낮거나 시작한 지 얼마 안 되면(추정이 흔들림) 빈 문자열.
+pub(crate) fn eta_text(elapsed_secs: u64, pct: u64) -> String {
+    if !(3..100).contains(&pct) || elapsed_secs < 10 {
+        return String::new();
+    }
+    let left = elapsed_secs * (100 - pct) / pct;
+    match left {
+        0..=59 => "1분 미만 남음".into(),
+        60..=3599 => format!("약 {}분 남음", left.div_ceil(60)),
+        _ => {
+            let (h, m) = (left / 3600, (left % 3600).div_ceil(60));
+            if m == 0 || m == 60 {
+                format!("약 {}시간 남음", h + u64::from(m == 60))
+            } else {
+                format!("약 {h}시간 {m}분 남음")
+            }
+        }
+    }
 }
 
 /// 이벤트 하나를 진행 중 목록에 반영한다. 완료 이벤트인 경우 완료된 작업의 RunInfo를 반환한다.
@@ -42,6 +67,8 @@ pub(crate) fn update_running(
                 current: String::new(),
                 cancellable: kind == "backup" || kind.starts_with("image"),
                 kind: kind.clone(),
+                started: std::time::Instant::now(),
+                eta: String::new(),
             });
             None
         }
@@ -53,6 +80,7 @@ pub(crate) fn update_running(
             if let Some(r) = rows.iter_mut().find(|r| r.id == *job_id) {
                 r.pct = (*percent).min(100);
                 r.current = current.clone();
+                r.eta = eta_text(r.started.elapsed().as_secs(), r.pct);
             }
             None
         }
@@ -300,6 +328,7 @@ pub(crate) fn spawn_ipc(weak: slint::Weak<MainWindow>, banner_gen: Arc<AtomicU64
                             );
                         }
                         if let Some(profiles) = profiles {
+                            w.set_next_backup(crate::profiles::next_backup_text().into());
                             w.set_profiles(
                                 std::rc::Rc::new(slint::VecModel::from(profiles)).into(),
                             );
@@ -340,6 +369,7 @@ pub(crate) fn spawn_ipc(weak: slint::Weak<MainWindow>, banner_gen: Arc<AtomicU64
                                 current: x.current.clone().into(),
                                 cancellable: x.cancellable,
                                 kind: x.kind.clone().into(),
+                                eta: x.eta.clone().into(),
                                 label: format!("{} 진행 중", kind_label(&x.kind)).into(),
                             })
                             .collect();
@@ -399,6 +429,7 @@ pub(crate) fn spawn_ipc(weak: slint::Weak<MainWindow>, banner_gen: Arc<AtomicU64
                                 w.set_job_completed_title(title.into());
                                 w.set_job_completed_msg(msg_text.into());
                                 w.set_job_completed_show(true);
+                                w.set_next_backup(crate::profiles::next_backup_text().into());
                                 w.set_profiles(
                                     std::rc::Rc::new(slint::VecModel::from(profiles)).into(),
                                 );
