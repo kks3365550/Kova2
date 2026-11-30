@@ -69,6 +69,22 @@ fn main() -> Result<(), slint::PlatformError> {
             w.set_pick_error("관리자 권한 승인이 취소되어 그대로 사용합니다".into());
         }
     });
+    // 관리자 전용 동작이 거절되면(서비스 오류) 위쪽 안내 띠를 "방금 누른 동작" 문구로 바꿔 눈에 띄게 한다
+    let admin_timer = slint::Timer::default();
+    {
+        let weak = w.as_weak();
+        admin_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(400),
+            move || {
+                if util::take_need_admin() {
+                    if let Some(w) = weak.upgrade() {
+                        w.set_admin_needed(true);
+                    }
+                }
+            },
+        );
+    }
     w.on_cancel_job(ipc::cancel_job);
 
     let banner_gen: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));

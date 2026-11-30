@@ -65,7 +65,32 @@ pub(crate) fn to_wire(e: SvcEvent, base: u64) -> Event {
     }
 }
 
-const PRIVILEGE_REQUIRED: &str = "관리자 권한이 필요한 요청입니다(암호화·키·클라우드/SMB/SMTP 설정·스냅샷 삭제·저장소 정리·볼륨 이미지·작업 취소·복구 코드 내보내기). Kova2 앱을 관리자 권한으로 실행한 뒤 다시 시도하세요";
+/// 거절된 요청 이름(`refuse` 인자)을 사용자가 알아볼 동작 이름으로 바꾼다.
+fn privileged_action_name(what: &str) -> &'static str {
+    let head = what.split([' ', '(']).next().unwrap_or("");
+    match head {
+        "DiffSnapshots" => "암호화 저장소 스냅샷 비교",
+        "RunNow" => "이 종류의 작업 실행",
+        "Cancel" => "작업 취소",
+        "GdriveStoreToken" | "GdriveDisconnect" | "CloudPull" | "CloudPrune" => {
+            "클라우드 연결·복원·정리"
+        }
+        "EnableEncryption" | "RestoreKey" | "ExportRecoveryCodes" => "저장소 암호화·키 관리",
+        "S3SaveConfig" | "S3DeleteConfig" | "S3TestConnection" => "S3 설정",
+        "SmbSaveCred" | "SmbDeleteCred" => "SMB 접속 정보 설정",
+        "SmtpSaveConfig" | "SmtpDeleteConfig" | "SmtpTest" => "메일 알림 설정",
+        _ => "이 설정·관리 작업",
+    }
+}
+
+/// 오류 문구: 표지 + 무엇이 막혔는지 + 지금 할 일(한 줄씩).
+fn privilege_message(what: &str) -> String {
+    format!(
+        "{}: {}.\n화면 위의 [관리자 권한으로 다시 시작]을 누르면 확인 한 번으로 이어서 할 수 있습니다.",
+        kova_ipc::PRIVILEGE_MARKER,
+        privileged_action_name(what)
+    )
+}
 
 impl IpcHandler {
     pub(crate) fn refuse(&self, what: &str) -> Reply {
@@ -75,7 +100,7 @@ impl IpcHandler {
             &format!("권한 없는 IPC 요청 거부: {what}"),
         );
         Reply::Once(vec![Event::Error {
-            message: PRIVILEGE_REQUIRED.into(),
+            message: privilege_message(what),
         }])
     }
 
