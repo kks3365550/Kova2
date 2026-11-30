@@ -202,6 +202,8 @@ export component MainWindow inherits Window {
     in-out property <string> form-lock-new: "";
     in property <string> lock-text;
     callback unlock-app(string);
+    in-out property <bool> remember-unlock: false;
+    callback set-remember(bool);
     callback set-master(string, string);
     in-out property <string> settings-text;
     in-out property <bool> settings-err: false;
@@ -2462,6 +2464,13 @@ export component MainWindow inherits Window {
                                     Field { text <=> root.form-lock-new; placeholder: "새 관리자 암호 (공백 입력 시 암호 해제)"; secret: true; horizontal-stretch: 1; }
                                     Btn { text: "암호 설정/변경"; clicked => { root.set-master(root.form-lock-cur, root.form-lock-new); } }
                                 }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "이 PC에서 기억"; color: Theme.text; font-size: 13px; width: 210px; vertical-alignment: center; }
+                                    Toggle { checked <=> root.remember-unlock; toggled(v) => { root.set-remember(v); } }
+                                    Rectangle { horizontal-stretch: 1; }
+                                }
+                                Hint { text: "켜면 이 Windows 계정에서는 앱을 열 때마다 비밀번호를 묻지 않습니다(Windows 계정 키로 보호 저장). 이 PC를 다른 사람이 같은 계정으로 쓴다면 끄세요. 비밀번호를 바꾸거나 해제하면 자동으로 꺼집니다."; }
                                 if root.lock-text != "": Hint { text: root.lock-text; }
                             }
                         }

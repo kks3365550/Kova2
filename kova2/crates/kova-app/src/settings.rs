@@ -615,6 +615,7 @@ pub(crate) fn wire(w: &MainWindow) {
             s.offsite_provider.into()
         });
         w.set_lock_text(lock_status().into());
+        w.set_remember_unlock(crate::util::remember_enabled());
     }
 
     // Initial async status loads (GDrive, S3, SMB, SMTP, Fleet, JobHistory)
@@ -1384,14 +1385,38 @@ pub(crate) fn wire(w: &MainWindow) {
         });
 
         let weak = w.as_weak();
+        w.on_set_remember(move |on| {
+            let r = crate::util::set_remember(on);
+            if let Some(w) = weak.upgrade() {
+                match r {
+                    Ok(()) => w.set_lock_text(
+                        if on {
+                            "이 PC에서 기억을 켰습니다. 다음 실행부터 비밀번호를 묻지 않습니다"
+                        } else {
+                            "이 PC에서 기억을 껐습니다. 다음 실행부터 다시 비밀번호가 필요합니다"
+                        }
+                        .into(),
+                    ),
+                    Err(e) => {
+                        w.set_remember_unlock(!on);
+                        w.set_lock_text(e.into());
+                    }
+                }
+            }
+        });
+
+        let weak = w.as_weak();
         w.on_set_master(move |cur, new| {
             let r = kova_core::applock::change(&kova_service::default_config_dir(), &cur, &new);
             let ok = r.is_ok();
             if ok {
                 set_unlocked(true);
+                // 비밀번호가 바뀌었으니 이전 "이 PC에서 기억"은 끈다
+                let _ = crate::util::set_remember(false);
             }
             if let Some(w) = weak.upgrade() {
                 if ok {
+                    w.set_remember_unlock(false);
                     w.set_form_lock_cur("".into());
                     w.set_form_lock_new("".into());
                 }
