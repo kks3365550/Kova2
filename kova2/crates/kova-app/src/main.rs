@@ -35,13 +35,40 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // 앱이 둘 뜨면 클릭이 엉키고 서비스 연결도 겹치므로, 이미 떠 있으면 그 창을 앞으로 가져오고 끝낸다
+    // 관리자 권한 재시작으로 뜬 앱: 먼저 떠 있던 일반 권한 앱이 끝날 때까지 잠시 기다리고, 잠금 해제 상태를 이어받는다
+    let relaunched = args.iter().any(|a| a == "--elevated-relaunch");
+    util::consume_unlock_handoff(&args);
+    util::auto_unlock_if_remembered();
     #[cfg(windows)]
-    if !tray::single_instance() {
+    if relaunched {
+        let mut got = false;
+        for _ in 0..50 {
+            if tray::single_instance() {
+                got = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if !got {
+            return Ok(());
+        }
+    } else if !tray::single_instance() {
         return Ok(());
     }
+    #[cfg(not(windows))]
+    let _ = relaunched;
 
     let w = MainWindow::new()?;
     w.set_app_version(env!("CARGO_PKG_VERSION").into());
+    w.set_is_admin(util::is_elevated());
+    let weak_admin = w.as_weak();
+    w.on_restart_as_admin(move || {
+        if util::relaunch_elevated() {
+            let _ = slint::quit_event_loop();
+        } else if let Some(w) = weak_admin.upgrade() {
+            w.set_pick_error("관리자 권한 승인이 취소되어 그대로 사용합니다".into());
+        }
+    });
     w.on_cancel_job(ipc::cancel_job);
 
     let banner_gen: Arc<AtomicU64> = Arc::new(AtomicU64::new(0));
