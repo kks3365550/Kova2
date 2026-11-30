@@ -2,7 +2,7 @@
 //! 서비스 틱·시험 어디서나 같은 결과를 낸다. 시스템이 꺼져 있던 동안 놓친 백업은
 //! last_run 이 마지막 도래 시각보다 앞서 있으면 켜지는 즉시 따라잡는다.
 use crate::config::Profile;
-use chrono::{DateTime, Datelike, Local, TimeZone, Weekday};
+use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Weekday};
 
 pub const MAX_AUTO_RETRIES: u32 = 3;
 pub const RETRY_COOLDOWN_SEC: f64 = 1800.0;
@@ -170,6 +170,108 @@ fn schedule_due(p: &Profile, now: DateTime<Local>) -> bool {
         }
         _ => false,
     }
+}
+
+/// 다음 정기 백업 예정 시각. 자동 백업이 꺼져 있거나 일정을 읽을 수 없으면 None.
+/// 이미 도래해 곧 실행될 차례(`schedule_due`)면 `now` 를 돌려준다. 재시도는 세지 않는다.
+pub fn next_run_at(p: &Profile, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    if !p.auto_backup_enabled {
+        return None;
+    }
+    if schedule_due(p, now) {
+        return Some(now);
+    }
+    let at = |date: chrono::NaiveDate, h: u32, m: u32| {
+        date.and_hms_opt(h, m, 0)
+            .and_then(|t| Local.from_local_datetime(&t).earliest())
+    };
+    match p.schedule_type.as_str() {
+        "interval_hours" => {
+            let h: f64 = p.schedule_value.trim().parse().ok()?;
+            if !(h.is_finite() && h > 0.0) {
+                return None;
+            }
+            let last = p.last_run.filter(|l| *l > 0.0)?;
+            Local.timestamp_opt((last + h * 3600.0) as i64, 0).single()
+        }
+        "daily" => {
+            let (h, m) = parse_hm(&p.schedule_value)?;
+            (0..=1i64).find_map(|d| {
+                let t = at(now.date_naive() + chrono::Duration::days(d), h, m)?;
+                (t > now).then_some(t)
+            })
+        }
+        "weekly" => {
+            let (days_part, time_part) = match p.schedule_value.split_once('@') {
+                Some((d, t)) => (d, t),
+                None => ("MON", p.schedule_value.as_str()),
+            };
+            let days = parse_weekdays(days_part);
+            if days.is_empty() {
+                return None;
+            }
+            let (h, m) = parse_hm(time_part)?;
+            (0..=7i64).find_map(|d| {
+                let date = now.date_naive() + chrono::Duration::days(d);
+                if !days.contains(&date.weekday()) {
+                    return None;
+                }
+                let t = at(date, h, m)?;
+                (t > now).then_some(t)
+            })
+        }
+        "monthly" => {
+            let (day_part, time_part) = match p.schedule_value.split_once('@') {
+                Some((d, t)) => (d, t),
+                None => ("1", p.schedule_value.as_str()),
+            };
+            let day: u32 = day_part.trim().parse().ok()?;
+            if !(1..=28).contains(&day) {
+                return None;
+            }
+            let (h, m) = parse_hm(time_part)?;
+            let this = at(clamped_ymd(now.year(), now.month(), day)?, h, m)?;
+            if this > now {
+                return Some(this);
+            }
+            let (ny, nm) = if now.month() == 12 {
+                (now.year() + 1, 1)
+            } else {
+                (now.year(), now.month() + 1)
+            };
+            at(clamped_ymd(ny, nm, day)?, h, m)
+        }
+        _ => None,
+    }
+}
+
+/// 사람이 읽는 예정 시각: "곧 시작", "오늘 02:00", "내일 02:00", "12월 3일 02:00".
+pub fn next_run_label(t: DateTime<Local>, now: DateTime<Local>) -> String {
+    if t <= now {
+        return "곧 시작".into();
+    }
+    let days = (t.date_naive() - now.date_naive()).num_days();
+    let hm = format!("{:02}:{:02}", t.hour(), t.minute());
+    match days {
+        0 => format!("오늘 {hm}"),
+        1 => format!("내일 {hm}"),
+        _ => format!("{}월 {}일 {hm}", t.month(), t.day()),
+    }
+}
+
+/// 자동 백업이 켜진 프로파일 중 가장 이른 예정 시각 문구. 없으면 빈 문자열.
+pub fn next_backup_summary(profiles: &[Profile], now: DateTime<Local>) -> String {
+    profiles
+        .iter()
+        .filter_map(|p| next_run_at(p, now))
+        .min()
+        .map(|t| next_run_label(t, now))
+        .unwrap_or_default()
+}
+
+/// `next_backup_summary` 를 지금 시각으로 부른다.
+pub fn next_backup_summary_now(profiles: &[Profile]) -> String {
+    next_backup_summary(profiles, Local::now())
 }
 
 fn clamped_ymd(year: i32, month: u32, day: u32) -> Option<chrono::NaiveDate> {
@@ -504,5 +606,56 @@ mod tests {
         );
         let m_year_done = prof("monthly", "15@02:30", Some(at(2026, 12, 15, 2, 35)));
         assert!(!should_run(&m_year_done, at(2027, 1, 5, 9, 0)));
+    }
+
+    #[test]
+    fn next_run_is_the_next_planned_time_in_plain_words() {
+        let now = at(2026, 11, 30, 10, 0); // 월요일
+        let done = Some(at(2026, 11, 30, 2, 0));
+        // 매일 02:00: 오늘 02:00 은 이미 지났으니 내일
+        let d = prof("daily", "02:00", done);
+        let t = next_run_at(&d, now).unwrap();
+        assert_eq!(t, at(2026, 12, 1, 2, 0));
+        assert_eq!(next_run_label(t, now), "내일 02:00");
+        // 매일 23:30: 오늘 안
+        let d = prof("daily", "23:30", done);
+        assert_eq!(
+            next_run_label(next_run_at(&d, now).unwrap(), now),
+            "오늘 23:30"
+        );
+        // 매주 금요일: 12월 4일
+        let w = prof("weekly", "FRI@03:00", done);
+        let t = next_run_at(&w, now).unwrap();
+        assert_eq!(t, at(2026, 12, 4, 3, 0));
+        assert_eq!(next_run_label(t, now), "12월 4일 03:00");
+        // 매월 15일: 이번 달 15일이 지났으면 다음 달
+        let m = prof("monthly", "15@01:00", done);
+        assert_eq!(next_run_at(&m, now).unwrap(), at(2026, 12, 15, 1, 0));
+        // 간격: 마지막 + 12시간
+        let i = prof("interval_hours", "12", Some(at(2026, 11, 30, 8, 0)));
+        assert_eq!(next_run_at(&i, now).unwrap(), at(2026, 11, 30, 20, 0));
+    }
+
+    #[test]
+    fn next_run_handles_overdue_disabled_and_bad_schedules() {
+        let now = at(2026, 11, 30, 10, 0);
+        // 한 번도 안 돌았으면 곧 시작
+        let p = prof("daily", "02:00", None);
+        assert_eq!(
+            next_run_label(next_run_at(&p, now).unwrap(), now),
+            "곧 시작"
+        );
+        // 꺼져 있으면 없음
+        let mut off = prof("daily", "02:00", Some(at(2026, 11, 30, 2, 0)));
+        off.auto_backup_enabled = false;
+        assert!(next_run_at(&off, now).is_none());
+        // 읽을 수 없는 일정은 없음
+        let bad = prof("weekly", "XYZ@03:00", Some(at(2026, 11, 30, 2, 0)));
+        assert!(next_run_at(&bad, now).is_none());
+        // 여러 프로파일 중 가장 이른 것
+        let a = prof("daily", "23:30", Some(at(2026, 11, 30, 2, 0)));
+        let b = prof("daily", "02:00", Some(at(2026, 11, 30, 2, 0)));
+        assert_eq!(next_backup_summary(&[a, b], now), "오늘 23:30");
+        assert_eq!(next_backup_summary(&[], now), "");
     }
 }

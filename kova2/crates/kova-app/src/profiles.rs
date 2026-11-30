@@ -378,6 +378,12 @@ pub(crate) fn installed_programs() -> Vec<(String, Vec<String>)> {
     v
 }
 
+/// 홈 화면에 보일 "다음 예정" 문구(자동 백업이 켜진 프로파일 중 가장 이른 것). 없으면 빈 문자열.
+pub(crate) fn next_backup_text() -> String {
+    let store = ConfigStore::new(kova_service::default_config_dir());
+    kova_core::schedule::next_backup_summary_now(&store.profiles())
+}
+
 pub(crate) fn rows() -> Vec<ProfileRow> {
     let store = ConfigStore::new(kova_service::default_config_dir());
     store

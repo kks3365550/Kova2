@@ -93,6 +93,8 @@ export component Field inherits Rectangle {
     in-out property <string> text <=> ti.text;
     in property <string> placeholder;
     in property <bool> secret: false;
+    // Enter 를 누르면 불린다(검색·암호 칸에서 버튼을 따로 누르지 않아도 되게)
+    callback accepted <=> ti.accepted;
     height: 36px;
     min-width: 48px;
     preferred-width: ph.preferred-width + 24px;
