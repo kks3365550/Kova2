@@ -748,7 +748,18 @@ fn run_restore(log: &mut Log) -> (Option<PathBuf>, i32, bool) {
     };
 
     // 3) 대상 디스크
-    let mut disks = parse_list_disk(&diskpart("list disk\nexit\n"));
+    let table = parse_list_disk_report(&diskpart("list disk\nexit\n"));
+    let mut disks = table.disks;
+    if !table.unparsed.is_empty() {
+        // 읽지 못한 디스크 행이 있으면(다른 언어의 크기 단위 등) 목록이 불완전하다. 자동 모드는 아무것도 지우지 않고 멈춘다.
+        for row in &table.unparsed {
+            log.say(format!("WARNING: could not read disk row: {row}"));
+        }
+        if auto.is_some() {
+            log.say("ERROR: disk list is incomplete; automatic mode will not erase any disk. Nothing was changed.");
+            return (Some(image), 1, is_auto);
+        }
+    }
     for d in &mut disks {
         if let Some(exact) = physical_disk_bytes(d.num) {
             d.bytes = exact;

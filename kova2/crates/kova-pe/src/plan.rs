@@ -20,33 +20,90 @@ pub fn parse_size(num: &str, unit: &str) -> Option<u64> {
     n.checked_mul(mul)
 }
 
-/// `list disk` 출력에서 디스크 목록을 읽는다. (영문·한글 diskpart 및 공백 포함 상태 문자열 지원)
-pub fn parse_list_disk(out: &str) -> Vec<DiskEntry> {
-    let mut v = Vec::new();
+/// `list disk` 해석 결과. `unparsed` 는 디스크 표의 행인데 읽지 못한 줄이다(다른 언어의 크기 단위 등).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DiskTable {
+    pub disks: Vec<DiskEntry>,
+    pub unparsed: Vec<String>,
+}
+
+fn is_disk_word(w: &str) -> bool {
+    w.eq_ignore_ascii_case("disk") || w == "디스크"
+}
+
+/// `###` 머리글 줄 다음부터 빈 줄 전까지의 표 행(구분선 제외)을 단어로 쪼개 돌려준다. 언어와 무관하다.
+fn table_rows(out: &str) -> Vec<Vec<&str>> {
+    let mut rows = Vec::new();
+    let mut in_table = false;
     for line in out.lines() {
-        let t: Vec<&str> = line
-            .trim_start_matches([' ', '*'])
-            .split_whitespace()
-            .collect();
-        if t.len() >= 5 && (t[0].eq_ignore_ascii_case("disk") || t[0] == "디스크") {
-            if let Ok(num) = t[1].parse::<u32>() {
-                for i in 3..t.len().saturating_sub(1) {
-                    if let Some(bytes) = parse_size(t[i], t[i + 1]) {
-                        v.push(DiskEntry {
-                            num,
-                            status: t[2..i].join(" "),
-                            bytes,
-                        });
-                        break;
-                    }
+        let body = line.trim_start_matches([' ', '*']);
+        if body.trim().is_empty() {
+            in_table = false;
+            continue;
+        }
+        if body.contains("###") {
+            in_table = true;
+            continue;
+        }
+        if in_table && !body.chars().all(|c| c == '-' || c.is_whitespace()) {
+            rows.push(body.split_whitespace().collect());
+        }
+    }
+    rows
+}
+
+fn disk_from_tokens(t: &[&str]) -> Option<DiskEntry> {
+    if t.len() < 5 {
+        return None;
+    }
+    let num = t[1].parse::<u32>().ok()?;
+    for i in 3..t.len().saturating_sub(1) {
+        if let Some(bytes) = parse_size(t[i], t[i + 1]) {
+            return Some(DiskEntry {
+                num,
+                status: t[2..i].join(" "),
+                bytes,
+            });
+        }
+    }
+    None
+}
+
+/// `list disk` 출력을 읽고, 읽지 못한 표 행도 함께 돌려준다. 머리글이 있으면 첫 단어가 영어·한글 "Disk"가 아니어도
+/// 표 행으로 읽는다. 머리글이 없는 출력은 예전처럼 "Disk"/"디스크"로 시작하는 줄만 읽는다.
+pub fn parse_list_disk_report(out: &str) -> DiskTable {
+    let mut table = DiskTable::default();
+    let rows = table_rows(out);
+    if rows.is_empty() {
+        for line in out.lines() {
+            let t: Vec<&str> = line
+                .trim_start_matches([' ', '*'])
+                .split_whitespace()
+                .collect();
+            if t.first().is_some_and(|w| is_disk_word(w)) {
+                if let Some(d) = disk_from_tokens(&t) {
+                    table.disks.push(d);
                 }
             }
         }
+        return table;
     }
-    v
+    for t in rows {
+        match disk_from_tokens(&t) {
+            Some(d) => table.disks.push(d),
+            None => table.unparsed.push(t.join(" ")),
+        }
+    }
+    table
+}
+
+/// `list disk` 출력에서 디스크 목록을 읽는다. (영문·한글 diskpart 및 공백 포함 상태 문자열 지원)
+pub fn parse_list_disk(out: &str) -> Vec<DiskEntry> {
+    parse_list_disk_report(out).disks
 }
 
 /// `select volume X` + `detail volume` 출력에서 그 볼륨이 놓인 디스크 번호들을 읽는다.
+/// "Disk"/"디스크" 줄을 먼저 찾고, 없으면 `###` 머리글 아래 표 행의 번호를 쓴다(다른 언어 diskpart).
 pub fn parse_detail_volume_disks(out: &str) -> Vec<u32> {
     let mut v = Vec::new();
     for line in out.lines() {
@@ -54,9 +111,18 @@ pub fn parse_detail_volume_disks(out: &str) -> Vec<u32> {
             .trim_start_matches([' ', '*'])
             .split_whitespace()
             .collect();
-        if t.len() >= 2 && (t[0].eq_ignore_ascii_case("disk") || t[0] == "디스크") {
+        if t.len() >= 2 && is_disk_word(t[0]) {
             if let Ok(n) = t[1].parse::<u32>() {
                 v.push(n);
+            }
+        }
+    }
+    if v.is_empty() {
+        for t in table_rows(out) {
+            if t.len() >= 2 {
+                if let Ok(n) = t[1].parse::<u32>() {
+                    v.push(n);
+                }
             }
         }
     }
@@ -889,5 +955,70 @@ Type   : NVMe
                 "/ForceUnsigned",
             ]
         );
+    }
+
+    #[test]
+    fn list_disk_other_locale_rows_are_read_by_table_shape() {
+        let de = "\n  Datenträger ###  Status         Größe    Frei     Dyn  GPT\n  ----------------  -------------  -------  -------  ---  ---\n  Datenträger 0     Online          931 GB  1024 KB        *\n* Datenträger 1     Online           60 GB      0 B        *\n";
+        let t = parse_list_disk_report(de);
+        assert_eq!(t.disks.len(), 2);
+        assert!(t.unparsed.is_empty());
+        assert_eq!(t.disks[1].num, 1);
+        assert_eq!(t.disks[1].bytes, 60 << 30);
+    }
+
+    #[test]
+    fn list_disk_unknown_unit_is_reported_not_silently_dropped() {
+        let fr = "\n  Disque ###  Statut         Taille   Libre    Dyn  GPT\n  ----------  -------------  -------  -------  ---  ---\n  Disque 0    En ligne        931 Go  1024 Ko        *\n  Disque 1    En ligne         60 Go      0 o        *\n";
+        let t = parse_list_disk_report(fr);
+        assert!(t.disks.is_empty());
+        assert_eq!(t.unparsed.len(), 2);
+        assert!(t.unparsed[0].starts_with("Disque 0"));
+    }
+
+    #[test]
+    fn list_disk_korean_and_english_have_no_unparsed_rows() {
+        let ko = "\n  디스크 ###  상태           크기     사용 가능  Dyn  Gpt\n  ----------  -------------  -------  -------  ---  ---\n  디스크 0    온라인          931 GB  1024 KB        *\n* 디스크 1    온라인           60 GB      0 B        *\n";
+        let t = parse_list_disk_report(ko);
+        assert_eq!(t.disks.len(), 2);
+        assert!(t.unparsed.is_empty());
+        assert_eq!(t.disks[0].status, "온라인");
+        assert!(parse_list_disk_report(LIST).unparsed.is_empty());
+        // 머리글이 없는 예전 형식도 그대로 읽는다.
+        assert_eq!(
+            parse_list_disk_report("  Disk 0    Online          931 GB  1024 KB\n")
+                .disks
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn list_disk_garbage_yields_nothing() {
+        for g in ["", "diskpart failed: x", "DISKPART> list disk\n\nerror\n"] {
+            let t = parse_list_disk_report(g);
+            assert!(t.disks.is_empty() && t.unparsed.is_empty(), "{g}");
+        }
+    }
+
+    #[test]
+    fn detail_volume_other_locale_uses_table_shape() {
+        let de = "Volume 3\n\n  Datenträger ###  Status   Größe  Frei\n  ----------------  -------  -----  ----\n* Datenträger 2     Online   100 GB  0 B\n\nSchreibgeschützt: Nein\nVolume 7 gibt es nicht\n";
+        assert_eq!(parse_detail_volume_disks(de), vec![2]);
+        let ko = "볼륨 3\n\n  디스크 ###  상태\n  ----------  ----\n* 디스크 4    온라인\n";
+        assert_eq!(parse_detail_volume_disks(ko), vec![4]);
+        // 표가 없거나 읽을 수 없으면 빈 목록(= 호출 쪽이 아무것도 지우지 않고 중단).
+        assert!(parse_detail_volume_disks("선택한 볼륨이 없습니다.").is_empty());
+    }
+
+    #[test]
+    fn image_disk_that_cannot_be_read_blocks_every_disk() {
+        let d = DiskEntry {
+            num: 1,
+            status: "Online".into(),
+            bytes: 60 << 30,
+        };
+        let none = parse_detail_volume_disks("알 수 없는 출력");
+        assert!(disk_selected_ok_ext(&d, &none, 1 << 30, false).is_err());
     }
 }
