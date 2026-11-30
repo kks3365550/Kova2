@@ -4,7 +4,7 @@ use crate::disk_image::{
     scan_image_dir, verified_marker,
 };
 use crate::ipc::{send_failure, try_clear_idle_running, update_running, RunInfo};
-use crate::picker::{build_pick_script, parse_picked, pick_plan, PickPlan};
+use crate::picker::{join_picked, pick_plan, with_default_ext, PickPlan};
 use crate::profiles::{
     apply_schedule_mode, keep_existing_with, missing_count_with, prog_candidates,
     schedule_mode_from_type, source_rows_with,
@@ -358,16 +358,6 @@ fn alert_and_size_formatting() {
 }
 
 #[test]
-fn parse_picked_joins_lines_and_strips_bom() {
-    assert_eq!(
-        parse_picked("\u{feff}C:\\a\r\nD:\\b b\r\n\r\n"),
-        "C:\\a;D:\\b b"
-    );
-    assert_eq!(parse_picked(""), "");
-    assert_eq!(parse_picked("  \r\n"), "");
-}
-
-#[test]
 fn install_result_roundtrip_and_legacy() {
     assert_eq!(
         decode_install_result(&encode_install_result(true, "v1 설치 완료\n둘째 줄")),
@@ -448,21 +438,25 @@ fn resolve_profile_id_lookup() {
 }
 
 #[test]
-fn pick_script_folder_vs_file() {
-    let one = build_pick_script("folder");
-    let many = build_pick_script("folders");
-    assert!(
-        one.contains("[FP]::Pick($false,$f.Handle)")
-            && many.contains("[FP]::Pick($true,$f.Handle)")
+fn picked_paths_are_joined_and_save_gets_default_extension() {
+    use std::path::{Path, PathBuf};
+    assert_eq!(join_picked(&[]), "");
+    assert_eq!(
+        join_picked(&[PathBuf::from("C:\\a"), PathBuf::from("D:\\b b")]),
+        "C:\\a;D:\\b b"
     );
-    assert!(
-        one.contains("$f.TopMost=$true"),
-        "소유 창은 PowerShell 프로세스 안의 TopMost 폼이어야 한다"
+    assert_eq!(
+        with_default_ext(Path::new("D:\\out\\disk"), "img"),
+        PathBuf::from("D:\\out\\disk.img")
     );
-    assert!(one.contains("-OutputAssembly"));
-    let f = build_pick_script("qblk-open");
-    assert!(f.contains("OpenFileDialog") && f.contains("*.qblk"));
-    assert!(build_pick_script("qblk-save").contains("SaveFileDialog"));
+    assert_eq!(
+        with_default_ext(Path::new("D:\\out\\disk.vhd"), "img"),
+        PathBuf::from("D:\\out\\disk.vhd")
+    );
+    assert_eq!(
+        with_default_ext(Path::new("D:\\out\\disk"), ""),
+        PathBuf::from("D:\\out\\disk")
+    );
 }
 
 #[test]
@@ -586,6 +580,8 @@ fn try_clear_idle_running_respects_event_seq_and_clears_zombies() {
         current: "a.txt".into(),
         cancellable: true,
         kind: "backup".into(),
+        started: std::time::Instant::now(),
+        eta: String::new(),
     }]);
     let seq = std::sync::atomic::AtomicU64::new(5);
 
@@ -754,4 +750,19 @@ fn elevated_start_command_escapes_quotes_and_marks_declined() {
     assert!(c.contains("-Verb RunAs") && c.contains("-Wait"));
     // 승인 거절(예외)은 1223 으로 끝내 실제 실패 코드와 구분한다
     assert!(c.contains("catch { exit 1223 }"));
+}
+
+#[test]
+fn eta_text_estimates_remaining_time_and_stays_quiet_when_unsure() {
+    use crate::ipc::eta_text;
+    // 시작 직후나 진행률이 너무 낮을 때는 표시하지 않는다
+    assert_eq!(eta_text(5, 50), "");
+    assert_eq!(eta_text(60, 2), "");
+    assert_eq!(eta_text(60, 100), "");
+    // 100초에 50% → 100초 남음 → 약 2분
+    assert_eq!(eta_text(100, 50), "약 2분 남음");
+    assert_eq!(eta_text(30, 75), "1분 미만 남음");
+    // 3600초에 10% → 32400초 남음 → 9시간
+    assert_eq!(eta_text(3600, 10), "약 9시간 남음");
+    assert_eq!(eta_text(3600, 40), "약 1시간 30분 남음");
 }
