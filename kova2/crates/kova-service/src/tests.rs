@@ -259,7 +259,7 @@ fn encryption_refuses_plain_backup_then_writes_only_ciphertext() {
     let p = store.get("p1").unwrap();
     assert_eq!(p.last_status, "failed");
     assert!(!repo.join("blobs").exists() || kova_core::repocrypto::is_enabled(&repo));
-    kova_core::repocrypto::msg(&repo).unwrap();
+    kova_core::repocrypto::enable(&repo).unwrap();
     let mut p = store.get("p1").unwrap();
     p.last_run = None;
     p.extra.insert("retry_count".into(), 0.into());
@@ -1494,7 +1494,7 @@ fn encrypted_restore_requires_admin_or_valid_recovery_code() {
     store.save_settings(&st).unwrap();
 
     let repo = d.path().join("repo");
-    let code = kova_core::repocrypto::msg(&repo)
+    let code = kova_core::repocrypto::enable(&repo)
         .unwrap()
         .expect("암호화 활성화");
     s.enqueue("p1", Kind::Backup);
