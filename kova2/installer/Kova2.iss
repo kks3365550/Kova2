@@ -3,7 +3,7 @@
 ; =========================================================================
 
 #define MyAppName "Kova2"
-#define MyAppVersion "3.19.5"
+#define MyAppVersion "3.19.6"
 #define MyAppPublisher "kks3365550"
 
 [Setup]
