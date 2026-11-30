@@ -400,6 +400,79 @@ $n.Item(1).AppendChild($x.CreateTextNode($b))|Out-Null;\
     }
 }
 
+/// 관리자 권한 실행을 사용자가 UAC 에서 거절했을 때 도우미가 돌려주는 종료 코드(ERROR_CANCELLED).
+#[cfg(windows)]
+const ELEVATION_DECLINED: i32 = 1223;
+
+/// `run_elevated_wait` 결과.
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ElevatedExit {
+    /// 실행해서 끝났다(종료 코드).
+    Code(i32),
+    /// 사용자가 관리자 권한 확인을 거절했다.
+    Declined,
+}
+
+/// PowerShell 작은따옴표 문자열 안에 넣을 수 있게 `'` 를 두 번 쓴다.
+#[cfg(windows)]
+pub(crate) fn ps_single_quote_escape(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// `PowerShell Start-Process -Verb RunAs` 로 보낼 명령줄(승인 거절은 종료 코드 1223 으로 구분한다).
+#[cfg(windows)]
+pub(crate) fn elevated_start_command(file: &str, args: &str) -> String {
+    format!(
+        "$ErrorActionPreference = 'Stop'; try {{ $p = Start-Process -FilePath '{}' -ArgumentList '{}' -Verb RunAs -PassThru -Wait }} catch {{ exit {ELEVATION_DECLINED} }}; exit $p.ExitCode",
+        ps_single_quote_escape(file),
+        ps_single_quote_escape(args)
+    )
+}
+
+/// 프로그램을 관리자 권한으로 실행하고 끝날 때까지 기다린다. 업데이트 설치·WinPE ISO 제작이 같은 경로를 쓴다.
+/// 앱이 이미 관리자 권한이면 확인 창도 보조 PowerShell 도 없이 바로 실행하고, 아니면 UAC 확인을 한 번 띄운다.
+/// `args` 는 명령줄 그대로의 문자열이다(경로는 큰따옴표로 감싼다).
+#[cfg(windows)]
+pub(crate) fn run_elevated_wait(file: &Path, args: &str) -> Result<ElevatedExit, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if is_elevated() {
+        let st = std::process::Command::new(file)
+            .raw_arg(args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map_err(|e| e.to_string())?;
+        return Ok(ElevatedExit::Code(st.code().unwrap_or(-1)));
+    }
+    let cmd = elevated_start_command(&file.to_string_lossy(), args);
+    let st = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|e| e.to_string())?;
+    match st.code() {
+        Some(ELEVATION_DECLINED) => Ok(ElevatedExit::Declined),
+        Some(c) => Ok(ElevatedExit::Code(c)),
+        None => Err("관리자 권한 실행 결과를 알 수 없습니다".into()),
+    }
+}
+
+/// 일반 권한 앱이 관리자 전용 동작을 눌러 서비스가 거절했는가(화면 타이머가 가져가 안내 띠를 강조한다).
+static NEED_ADMIN: AtomicBool = AtomicBool::new(false);
+
+/// 서비스 오류가 "관리자 권한 필요"이고 지금 앱이 일반 권한이면 표시해 둔다.
+pub(crate) fn note_privilege_error(message: &str) {
+    if kova_ipc::is_privilege_error(message) && !is_elevated() {
+        NEED_ADMIN.store(true, Ordering::SeqCst);
+    }
+}
+
+/// 표시가 있었으면 true 를 돌려주고 지운다.
+pub(crate) fn take_need_admin() -> bool {
+    NEED_ADMIN.swap(false, Ordering::SeqCst)
+}
+
 /// 지금 프로세스가 관리자 권한(상승된 토큰)으로 실행 중인가. Windows 가 아니면 true.
 #[cfg(windows)]
 pub(crate) fn is_elevated() -> bool {

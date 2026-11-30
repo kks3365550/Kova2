@@ -1,6 +1,6 @@
 //! 자동 업데이트 조회·검증·관리자 권한 설치.
 use crate::tray::release_single_instance;
-use crate::util::{app_locked, BusyGate, LOCKED_MSG};
+use crate::util::{app_locked, run_elevated_wait, BusyGate, ElevatedExit, LOCKED_MSG};
 use crate::MainWindow;
 use slint::ComponentHandle;
 
@@ -150,27 +150,20 @@ pub(crate) fn install_update(weak: slint::Weak<MainWindow>, gate: BusyGate) {
     std::thread::spawn(move || {
         let _guard = guard;
         let run = || -> Result<(bool, String), String> {
-            use std::os::windows::process::CommandExt;
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let res = std::env::temp_dir().join(format!("kova_update_{}.txt", std::process::id()));
             let _ = std::fs::remove_file(&res);
-            let q = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
-            let cmd = format!(
-                "Start-Process -FilePath '{}' -ArgumentList '--install-update','\"{}\"' -Verb RunAs -Wait",
-                q(&exe),
-                q(&res)
-            );
-            let st = std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
-                .creation_flags(0x0800_0000)
-                .output()
-                .map_err(|e| e.to_string())?;
+            let args = format!("--install-update \"{}\"", res.display());
+            let exit = run_elevated_wait(&exe, &args)?;
             let text = std::fs::read_to_string(&res).ok();
             let _ = std::fs::remove_file(&res);
-            match text {
-                Some(t) => Ok(decode_install_result(&t)),
-                None if !st.status.success() => Err("관리자 권한 승인이 취소되었습니다".into()),
-                None => Err("설치 결과를 받지 못했습니다".into()),
+            match (text, exit) {
+                (Some(t), _) => Ok(decode_install_result(&t)),
+                (None, ElevatedExit::Declined) => Err("관리자 권한 승인이 취소되었습니다".into()),
+                (None, ElevatedExit::Code(c)) if c != 0 => {
+                    Err(format!("설치 도우미가 실패했습니다(종료 코드 {c})"))
+                }
+                (None, _) => Err("설치 결과를 받지 못했습니다".into()),
             }
         };
         let (installed, mut text) =

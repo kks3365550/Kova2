@@ -259,7 +259,7 @@ fn encryption_refuses_plain_backup_then_writes_only_ciphertext() {
     let p = store.get("p1").unwrap();
     assert_eq!(p.last_status, "failed");
     assert!(!repo.join("blobs").exists() || kova_core::repocrypto::is_enabled(&repo));
-    kova_core::repocrypto::enable(&repo).unwrap();
+    kova_core::repocrypto::msg(&repo).unwrap();
     let mut p = store.get("p1").unwrap();
     p.last_run = None;
     p.extra.insert("retry_count".into(), 0.into());
@@ -820,6 +820,21 @@ fn ipc_refuses_destructive_requests_from_unprivileged_callers() {
     // 모르는 종류는 권한과 무관하게 "알 수 없는 작업"
     assert!(first_error(h.handle(run_now("format", "p1"), admin))
         .is_some_and(|m| m.contains("알 수 없는")));
+}
+
+#[test]
+fn privilege_refusal_names_the_action_and_the_next_step() {
+    use kova_ipc::{Caller, Handler};
+    let (_d, s) = setup(true);
+    let h = IpcHandler(s.clone());
+    let user = Caller { privileged: false };
+    let msg = first_error(h.handle(kova_ipc::Request::Cancel { job_id: 1 }, user)).unwrap();
+    assert!(kova_ipc::is_privilege_error(&msg), "{msg}");
+    assert!(msg.contains("작업 취소"), "{msg}");
+    assert!(msg.contains("[관리자 권한으로 다시 시작]"), "{msg}");
+    // 문구가 길게 나열되지 않고 두 줄(무엇이 막혔는지 / 지금 할 일)로 끝난다
+    assert_eq!(msg.lines().count(), 2, "{msg}");
+    assert!(!kova_ipc::is_privilege_error("프로파일 없음"));
 }
 
 /// 관리자 권한으로 구글 토큰을 저장하고, 일반 사용자는 연결 여부 조회만 가능(첫 연결 포함 저장·해제 거부).
@@ -1479,7 +1494,7 @@ fn encrypted_restore_requires_admin_or_valid_recovery_code() {
     store.save_settings(&st).unwrap();
 
     let repo = d.path().join("repo");
-    let code = kova_core::repocrypto::enable(&repo)
+    let code = kova_core::repocrypto::msg(&repo)
         .unwrap()
         .expect("암호화 활성화");
     s.enqueue("p1", Kind::Backup);

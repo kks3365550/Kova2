@@ -64,6 +64,7 @@ export component MainWindow inherits Window {
     in-out property <int> sel-mode: 0;
     in property <string> app-version;
     in property <bool> is-admin: true;
+    in-out property <bool> admin-needed: false;
     callback restart-as-admin();
     in property <[DriveRow]> drives;
     in property <[ImageRow]> images;
@@ -618,7 +619,7 @@ export component MainWindow inherits Window {
             // 일반 권한으로 떠 있으면 관리자 전용 동작(암호화·키·클라우드 설정 등)이 거절되므로, UAC 한 번으로 바로 다시 시작한다
             if !root.is-admin: Rectangle {
                 vertical-stretch: 0;
-                background: Theme.dark ? #3a2a10 : #fff7e6;
+                background: root.admin-needed ? Theme.danger-bg : (Theme.dark ? #3a2a10 : #fff7e6);
                 HorizontalLayout {
                     padding-left: 24px;
                     padding-right: 24px;
@@ -626,8 +627,10 @@ export component MainWindow inherits Window {
                     padding-bottom: 7px;
                     spacing: 12px;
                     Text {
-                        text: "일반 권한으로 실행 중입니다. 암호화·키·클라우드 설정 같은 관리자 전용 동작은 관리자 권한이 필요합니다.";
-                        color: Theme.dark ? #fcd34d : #92400e;
+                        text: root.admin-needed
+                            ? "방금 누른 동작은 관리자 권한이 필요합니다. 오른쪽 버튼을 누르면 확인 한 번으로 관리자 권한으로 다시 시작하고, 그 화면에서 같은 동작을 다시 누르면 됩니다."
+                            : "일반 권한으로 실행 중입니다. 암호화·키·클라우드 설정 같은 관리자 전용 동작은 관리자 권한이 필요합니다.";
+                        color: root.admin-needed ? Theme.danger : (Theme.dark ? #fcd34d : #92400e);
                         font-size: 12px;
                         font-weight: 700;
                         wrap: word-wrap;
