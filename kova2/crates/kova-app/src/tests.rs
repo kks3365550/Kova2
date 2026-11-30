@@ -211,7 +211,7 @@ fn build_pe_ps_args_includes_drivers_only_when_given() {
         "",
     );
     assert!(a.contains("-File \"C:\\Program Files\\Kova2\\make_pe.ps1\""));
-    assert!(a.contains("-Out \"D:\\O''Brien\\out.iso\"") && !a.contains("-DriversDir"));
+    assert!(a.contains("-Out \"D:\\O'Brien\\out.iso\"") && !a.contains("-DriversDir"));
     assert!(a.contains("-Exe \"C:\\Program Files\\Kova2\\kova-pe.exe\""));
     let b = build_pe_ps_args(
         std::path::Path::new("C:\\Kova2\\make_pe.ps1"),
@@ -739,4 +739,19 @@ fn fmt_size_formats_all_units() {
     assert_eq!(fmt_size(2048), "2.0KB");
     assert_eq!(fmt_size(5 * 1024 * 1024), "5.0MB");
     assert_eq!(fmt_size(2 * 1024 * 1024 * 1024), "2.00GB");
+}
+
+#[test]
+fn elevated_start_command_escapes_quotes_and_marks_declined() {
+    use crate::util::{elevated_start_command, ps_single_quote_escape};
+    assert_eq!(ps_single_quote_escape("D:\\O'Brien"), "D:\\O''Brien");
+    let c = elevated_start_command(
+        "C:\\Program Files\\Kova2\\kova-app.exe",
+        "--install-update \"C:\\Temp\\o'k.txt\"",
+    );
+    assert!(c.contains("-FilePath 'C:\\Program Files\\Kova2\\kova-app.exe'"));
+    assert!(c.contains("-ArgumentList '--install-update \"C:\\Temp\\o''k.txt\"'"));
+    assert!(c.contains("-Verb RunAs") && c.contains("-Wait"));
+    // 승인 거절(예외)은 1223 으로 끝내 실제 실패 코드와 구분한다
+    assert!(c.contains("catch { exit 1223 }"));
 }

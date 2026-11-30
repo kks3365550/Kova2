@@ -822,6 +822,21 @@ fn ipc_refuses_destructive_requests_from_unprivileged_callers() {
         .is_some_and(|m| m.contains("알 수 없는")));
 }
 
+#[test]
+fn privilege_refusal_names_the_action_and_the_next_step() {
+    use kova_ipc::{Caller, Handler};
+    let (_d, s) = setup(true);
+    let h = IpcHandler(s.clone());
+    let user = Caller { privileged: false };
+    let msg = first_error(h.handle(kova_ipc::Request::Cancel { job_id: 1 }, user)).unwrap();
+    assert!(kova_ipc::is_privilege_error(&msg), "{msg}");
+    assert!(msg.contains("작업 취소"), "{msg}");
+    assert!(msg.contains("[관리자 권한으로 다시 시작]"), "{msg}");
+    // 문구가 길게 나열되지 않고 두 줄(무엇이 막혔는지 / 지금 할 일)로 끝난다
+    assert_eq!(msg.lines().count(), 2, "{msg}");
+    assert!(!kova_ipc::is_privilege_error("프로파일 없음"));
+}
+
 /// 관리자 권한으로 구글 토큰을 저장하고, 일반 사용자는 연결 여부 조회만 가능(첫 연결 포함 저장·해제 거부).
 #[test]
 fn gdrive_token_is_stored_by_service_and_status_reveals_only_connected() {

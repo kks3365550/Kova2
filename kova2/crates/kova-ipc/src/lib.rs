@@ -10,6 +10,13 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOptions};
 
 pub const PIPE_NAME: &str = r"\\.\pipe\kova";
+/// 관리자 권한이 필요한 요청을 거절할 때 서비스가 오류 문구 맨 앞에 붙이는 표지. 앱이 이 문구로 "관리자로 다시 시작" 안내를 띄운다.
+pub const PRIVILEGE_MARKER: &str = "관리자 권한이 필요한 동작입니다";
+
+/// 서비스 오류 문구가 관리자 권한 부족 때문인지.
+pub fn is_privilege_error(message: &str) -> bool {
+    message.starts_with(PRIVILEGE_MARKER)
+}
 /// IPC 프로토콜 버전.
 pub const PROTOCOL_VERSION: u32 = 2;
 
