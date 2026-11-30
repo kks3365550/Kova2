@@ -38,6 +38,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // 관리자 권한 재시작으로 뜬 앱: 먼저 떠 있던 일반 권한 앱이 끝날 때까지 잠시 기다리고, 잠금 해제 상태를 이어받는다
     let relaunched = args.iter().any(|a| a == "--elevated-relaunch");
     util::consume_unlock_handoff(&args);
+    util::auto_unlock_if_remembered();
     #[cfg(windows)]
     if relaunched {
         let mut got = false;

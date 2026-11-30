@@ -529,3 +529,131 @@ pub(crate) fn relaunch_elevated() -> bool {
 pub(crate) fn relaunch_elevated() -> bool {
     false
 }
+
+/// "이 PC에서 기억": 현재 마스터 비밀번호의 지문을 Windows 사용자 계정 키(DPAPI)로 암호화해 사용자 폴더에 둔다.
+/// 비밀번호를 바꾸거나 해제하면 지문이 달라져 저절로 무효가 되고, 다른 Windows 계정에서는 풀 수 없다.
+fn remember_path() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from)?;
+    Some(base.join("Kova2").join("remember_unlock.bin"))
+}
+
+#[repr(C)]
+struct DataBlob {
+    len: u32,
+    data: *mut u8,
+}
+
+#[cfg(windows)]
+fn dpapi(protect: bool, input: &[u8]) -> Option<Vec<u8>> {
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            input: *const DataBlob,
+            desc: *const u16,
+            entropy: *const DataBlob,
+            reserved: *const u8,
+            prompt: *const u8,
+            flags: u32,
+            out: *mut DataBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            input: *const DataBlob,
+            desc: *mut u16,
+            entropy: *const DataBlob,
+            reserved: *const u8,
+            prompt: *const u8,
+            flags: u32,
+            out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(h: *mut u8) -> *mut u8;
+    }
+    let inb = DataBlob {
+        len: input.len() as u32,
+        data: input.as_ptr() as *mut u8,
+    };
+    let mut out = DataBlob {
+        len: 0,
+        data: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        if protect {
+            CryptProtectData(
+                &inb,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                &mut out,
+            )
+        } else {
+            CryptUnprotectData(
+                &inb,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                &mut out,
+            )
+        }
+    };
+    if ok == 0 || out.data.is_null() {
+        return None;
+    }
+    let v = unsafe { std::slice::from_raw_parts(out.data, out.len as usize).to_vec() };
+    unsafe {
+        LocalFree(out.data);
+    }
+    Some(v)
+}
+
+#[cfg(not(windows))]
+fn dpapi(_protect: bool, _input: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+/// "이 PC에서 기억"이 켜져 있고 현재 비밀번호와 맞는가.
+pub(crate) fn remember_enabled() -> bool {
+    let (Some(path), Some(fp)) = (
+        remember_path(),
+        kova_core::applock::fingerprint(&kova_service::default_config_dir()),
+    ) else {
+        return false;
+    };
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| dpapi(false, &b))
+        .is_some_and(|plain| plain == fp.as_bytes())
+}
+
+/// 시작할 때 "이 PC에서 기억"이 켜져 있으면 잠금을 푼 상태로 시작한다.
+pub(crate) fn auto_unlock_if_remembered() {
+    if remember_enabled() {
+        set_unlocked(true);
+    }
+}
+
+/// "이 PC에서 기억"을 켜거나 끈다. 켜려면 먼저 잠금을 푼 상태여야 한다.
+pub(crate) fn set_remember(on: bool) -> Result<(), String> {
+    let Some(path) = remember_path() else {
+        return Err("사용자 폴더를 찾지 못했습니다".into());
+    };
+    if !on {
+        let _ = std::fs::remove_file(&path);
+        return Ok(());
+    }
+    if app_locked() {
+        return Err(LOCKED_MSG.into());
+    }
+    let fp = kova_core::applock::fingerprint(&kova_service::default_config_dir())
+        .ok_or("마스터 비밀번호가 설정돼 있지 않습니다")?;
+    let enc = dpapi(true, fp.as_bytes()).ok_or("Windows 보호 저장에 실패했습니다")?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("저장하지 못했습니다: {e}"))?;
+    }
+    std::fs::write(&path, enc).map_err(|e| format!("저장하지 못했습니다: {e}"))
+}
