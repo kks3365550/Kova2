@@ -1290,12 +1290,6 @@ pub(crate) fn wire(w: &MainWindow) {
 
         let weak = w.as_weak();
         w.on_run_drill(move || {
-            if app_locked() {
-                if let Some(w) = weak.upgrade() {
-                    w.set_diag_text(LOCKED_MSG.into());
-                }
-                return;
-            }
             let weak = weak.clone();
             if let Some(w) = weak.upgrade() {
                 w.set_diag_text(
@@ -1410,12 +1404,6 @@ pub(crate) fn wire(w: &MainWindow) {
 
         let weak_ack = w.as_weak();
         w.on_ack_alerts(move || {
-            if app_locked() {
-                if let Some(w) = weak_ack.upgrade() {
-                    w.set_pick_error(LOCKED_MSG.into());
-                }
-                return;
-            }
             let _ = kova_core::alerts::AlertLog::new(&kova_service::default_config_dir())
                 .acknowledge_all();
             if let Some(w) = weak_ack.upgrade() {
