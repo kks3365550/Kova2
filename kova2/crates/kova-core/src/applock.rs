@@ -41,6 +41,11 @@ pub fn is_set(dir: &Path) -> bool {
     file(dir).exists()
 }
 
+/// 저장된 비밀번호 해시(지문). "이 PC에서 기억"이 현재 비밀번호에 묶여 있는지 확인하는 데만 쓴다.
+pub fn fingerprint(dir: &Path) -> Option<String> {
+    read(dir).map(|l| l.hash)
+}
+
 pub fn verify(dir: &Path, pw: &str) -> bool {
     let Some(l) = read(dir) else { return false };
     let Some(salt) = unhex(&l.salt) else {
@@ -90,8 +95,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         assert!(!is_set(d.path()));
         assert!(!verify(d.path(), "anything"));
+        assert!(fingerprint(d.path()).is_none());
         change(d.path(), "", "abcd1234").unwrap();
         assert!(is_set(d.path()));
+        let fp = fingerprint(d.path()).unwrap();
         assert!(verify(d.path(), "abcd1234"));
         assert!(!verify(d.path(), "abcd1235"));
         assert!(!verify(d.path(), ""));
@@ -100,6 +107,7 @@ mod tests {
         assert!(change(d.path(), "", "").is_err());
         assert!(verify(d.path(), "abcd1234"));
         change(d.path(), "abcd1234", "newpass1").unwrap();
+        assert_ne!(fingerprint(d.path()).unwrap(), fp);
         assert!(verify(d.path(), "newpass1") && !verify(d.path(), "abcd1234"));
         change(d.path(), "newpass1", "").unwrap();
         assert!(!is_set(d.path()));
