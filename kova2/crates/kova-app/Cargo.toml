@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "kova-app"
 version = "3.19.4"
 edition = "2021"
@@ -14,6 +14,7 @@ kova-engine = { path = "../kova-engine" }
 kova-service = { path = "../kova-service" }
 kova-pe = { path = "../kova-pe" }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+rfd = { version = "0.15", default-features = false }
 
 [build-dependencies]
 slint-build = "1.9"
