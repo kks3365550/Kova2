@@ -132,6 +132,27 @@ jobs:
             Remove-Item -Force -ErrorAction SilentlyContinue $keyPath
           }
 
+      - name: Build Installer (Inno Setup)
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed" }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found: $iscc" }
+          # 한국어 메시지 파일은 공식 설치본에 없을 수 있어 없으면 받는다
+          $ko = Join-Path (Split-Path $iscc) "Languages\Korean.isl"
+          if (-not (Test-Path $ko)) {
+            Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Korean.isl" -OutFile $ko
+          }
+          & $iscc /Q "installer/Kova2.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          # Kova2.iss 의 MyAppVersion 이 태그와 다르면 파일 이름이 달라 여기서 멈춘다(버전 올리기를 빠뜨린 경우)
+          $setup = Join-Path (Get-Location) ("dist/Kova2_Setup_" + $env:RELEASE_TAG + ".exe")
+          if (-not (Test-Path $setup)) { throw "Installer not found: $setup (Kova2.iss MyAppVersion must match the tag)" }
+          Write-Host "Built installer: $setup"
+
       - name: Generate SHA256SUMS.txt
         run: |
           $dist = Join-Path (Get-Location) "dist"
