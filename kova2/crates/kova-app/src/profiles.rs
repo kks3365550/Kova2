@@ -75,9 +75,6 @@ pub(crate) fn apply_schedule_mode(
 
 /// 마법사: 이름·보존 기본값으로 프로파일을 만들고 매일 02:00 자동 백업을 켠 뒤 바로 한 번 백업한다.
 fn quick_start(weak: slint::Weak<MainWindow>, srcs: &str, repo: &str) -> Result<String, String> {
-    if app_locked() {
-        return Err(LOCKED_MSG.into());
-    }
     let store = ConfigStore::new(kova_service::default_config_dir());
     let all = store.profiles();
     let id = format!(
@@ -751,15 +748,16 @@ pub(crate) fn wire(w: &MainWindow, banner_gen: &Arc<AtomicU64>) {
                   monthly,
                   daily,
                   yearly| {
-                if app_locked() {
+                let store = ConfigStore::new(kova_service::default_config_dir());
+                let all = store.profiles();
+                let base = all.iter().find(|p| p.id == id.as_str());
+                // 새 프로파일 만들기는 잠금 없이 허용하고, 기존 프로파일 수정만 잠근다
+                if base.is_some() && app_locked() {
                     if let Some(w) = weak.upgrade() {
                         w.set_form_text(LOCKED_MSG.into());
                     }
                     return;
                 }
-                let store = ConfigStore::new(kova_service::default_config_dir());
-                let all = store.profiles();
-                let base = all.iter().find(|p| p.id == id.as_str());
                 let new_id = format!(
                     "prof_{}",
                     std::time::SystemTime::now()

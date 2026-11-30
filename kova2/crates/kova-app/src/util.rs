@@ -399,3 +399,133 @@ $n.Item(1).AppendChild($x.CreateTextNode($b))|Out-Null;\
         let _ = (title, body);
     }
 }
+
+/// 지금 프로세스가 관리자 권한(상승된 토큰)으로 실행 중인가. Windows 가 아니면 true.
+#[cfg(windows)]
+pub(crate) fn is_elevated() -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: isize, access: u32, token: *mut isize) -> i32;
+        fn GetTokenInformation(
+            token: isize,
+            class: i32,
+            info: *mut u32,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> isize;
+        fn CloseHandle(h: isize) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION: i32 = 20;
+    let mut tok: isize = 0;
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
+            return false;
+        }
+        let mut elevated: u32 = 0;
+        let mut ret: u32 = 0;
+        let ok = GetTokenInformation(tok, TOKEN_ELEVATION, &mut elevated, 4, &mut ret);
+        CloseHandle(tok);
+        ok != 0 && elevated != 0
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_elevated() -> bool {
+    true
+}
+
+/// 관리자 권한 재시작 때 "이미 잠금을 푼 상태"를 넘기는 일회용 표식 파일(현재 사용자 임시 폴더, 60초 안에 한 번만 유효).
+const HANDOFF_FLAG: &str = "--unlock-handoff";
+const HANDOFF_TTL_SECS: u64 = 60;
+
+fn handoff_path() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("kova_unlock_{}.tok", std::process::id()))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 새로 뜬 관리자 앱: 표식 파일이 신선하면(60초 이내) 잠금을 푼 상태로 이어받고, 파일은 바로 지운다.
+pub(crate) fn consume_unlock_handoff(args: &[String]) {
+    let Some(i) = args.iter().position(|a| a == HANDOFF_FLAG) else {
+        return;
+    };
+    let Some(path) = args.get(i + 1).map(std::path::PathBuf::from) else {
+        return;
+    };
+    let text = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::remove_file(&path);
+    let fresh = text
+        .and_then(|t| t.trim().parse::<u64>().ok())
+        .is_some_and(|t| now_secs().saturating_sub(t) <= HANDOFF_TTL_SECS);
+    if fresh && is_elevated() {
+        set_unlocked(true);
+    }
+}
+
+/// UAC 승인 한 번으로 이 앱을 관리자 권한으로 다시 띄운다. 성공하면 true(호출한 쪽은 곧 종료해야 한다).
+/// 잠금을 이미 풀었다면 새 앱이 이어받아 비밀번호를 다시 묻지 않는다. 승인을 취소하면 false.
+#[cfg(windows)]
+pub(crate) fn relaunch_elevated() -> bool {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            hwnd: isize,
+            verb: *const u16,
+            file: *const u16,
+            params: *const u16,
+            dir: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let mut params = String::from("--elevated-relaunch");
+    if std::env::args().any(|a| a == "--tray") {
+        params.push_str(" --tray");
+    }
+    let mut token = None;
+    if kova_core::applock::is_set(&kova_service::default_config_dir()) && !app_locked() {
+        let p = handoff_path();
+        if std::fs::write(&p, now_secs().to_string()).is_ok() {
+            params.push_str(&format!(" {HANDOFF_FLAG} \"{}\"", p.display()));
+            token = Some(p);
+        }
+    }
+    let verb = wide("runas");
+    let file = wide(&exe.to_string_lossy());
+    let par = wide(&params);
+    let r = unsafe {
+        ShellExecuteW(
+            0,
+            verb.as_ptr(),
+            file.as_ptr(),
+            par.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    let ok = r > 32;
+    if !ok {
+        if let Some(p) = token {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    ok
+}
+
+#[cfg(not(windows))]
+pub(crate) fn relaunch_elevated() -> bool {
+    false
+}
