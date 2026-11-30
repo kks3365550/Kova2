@@ -202,7 +202,22 @@ jobs:
             echo "::warning::서명(.sig/.sig2) 없이 게시합니다. KOVA2_RELEASE_PRIV_PEM 비밀값을 등록하면 서명 파일이 함께 올라갑니다."
           fi
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            # 이미 게시된 릴리스는 변경 불가(immutable)일 수 있어 덮어쓰기(--clobber)가 422로 실패한다.
+            # 이미 올라간 파일은 건너뛰고, 빠진 파일만 올린다.
+            existing="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+            missing=()
+            for f in "${files[@]}"; do
+              if echo "$existing" | grep -Fxq "$(basename "$f")"; then
+                echo "이미 게시됨, 건너뜀: $(basename "$f")"
+              else
+                missing+=("$f")
+              fi
+            done
+            if [ "${#missing[@]}" -gt 0 ]; then
+              gh release upload "$RELEASE_TAG" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+            else
+              echo "::notice::$RELEASE_TAG 릴리스에 모든 파일이 이미 있어 변경하지 않습니다."
+            fi
           else
             gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" --generate-notes \
               --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
