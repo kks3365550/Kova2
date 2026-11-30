@@ -54,5 +54,9 @@ jobs:
           }
       - name: Test
         run: cargo test --workspace --locked
+      - name: Virtual Disk Restore Test (destructive flow on a real VHD)
+        env:
+          KOVA_VHD_TEST: "1"
+        run: cargo test -p kova-image --test vhd_restore --locked -- --ignored --nocapture
       - name: E2E Commercial Integration Tests
         run: cargo test -p kova-service --test e2e_commercial --locked -- --nocapture
