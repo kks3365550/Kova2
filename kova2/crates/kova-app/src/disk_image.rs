@@ -960,7 +960,7 @@ pub(crate) fn build_pe_ps_args(
     pe_exe: &Path,
     drivers_dir: &str,
 ) -> String {
-    let q = |s: &str| s.replace('"', "\\\"").replace('\'', "''");
+    let q = |s: &str| s.replace('"', "\\\"");
     let mut args = format!(
         "-NoProfile -ExecutionPolicy Bypass -File \"{}\" -Out \"{}\" -Exe \"{}\"",
         q(&script.to_string_lossy()),
@@ -1006,16 +1006,8 @@ fn run_build_pe_iso(iso_out: &str, drivers_dir: &str) -> String {
         return format!("추가 드라이버 폴더를 찾을 수 없습니다: {effective_drivers_dir}");
     }
     let inner_args = build_pe_ps_args(&script, &out_iso, &pe_exe, &effective_drivers_dir);
-    let cmd = format!(
-        "$ErrorActionPreference = 'Stop'; $p = Start-Process -FilePath 'powershell.exe' -ArgumentList '{inner_args}' -Verb RunAs -PassThru -Wait; exit $p.ExitCode"
-    );
-    use std::os::windows::process::CommandExt;
-    match std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &cmd])
-        .creation_flags(0x0800_0000)
-        .output()
-    {
-        Ok(o) if o.status.success() && out_iso.is_file() => {
+    match crate::util::run_elevated_wait(Path::new("powershell.exe"), &inner_args) {
+        Ok(crate::util::ElevatedExit::Code(0)) if out_iso.is_file() => {
             let mb = std::fs::metadata(&out_iso)
                 .map(|m| m.len() / (1024 * 1024))
                 .unwrap_or(0);
@@ -1024,8 +1016,11 @@ fn run_build_pe_iso(iso_out: &str, drivers_dir: &str) -> String {
                 out_iso.display()
             )
         }
-        Ok(o) if !o.status.success() => {
-            "관리자 권한 승인이 취소되었거나 제작이 중단되었습니다.".into()
+        Ok(crate::util::ElevatedExit::Declined) => {
+            "관리자 권한 승인이 취소되어 ISO를 만들지 않았습니다.".into()
+        }
+        Ok(crate::util::ElevatedExit::Code(c)) if c != 0 => {
+            format!("ISO 제작이 중단되었습니다(종료 코드 {c}). ADK 설치와 make_pe.ps1 출력을 확인하세요.")
         }
         Ok(_) => "ISO 파일이 생성되지 않았습니다. ADK WinPE 애드온 설치 상태를 확인하세요.".into(),
         Err(e) => format!("제작 실행 실패: {e}"),

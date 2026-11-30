@@ -86,7 +86,10 @@ pub(crate) fn send_failure(res: &std::io::Result<Vec<kova_ipc::Event>>) -> Optio
             "Kova 서비스에 연결할 수 없습니다. 서비스가 켜져 있는지 확인하세요 ({e})"
         )),
         Ok(evs) => evs.iter().find_map(|e| match e {
-            kova_ipc::Event::Error { message } => Some(message.clone()),
+            kova_ipc::Event::Error { message } => {
+                crate::util::note_privilege_error(message);
+                Some(message.clone())
+            }
             _ => None,
         }),
     }
