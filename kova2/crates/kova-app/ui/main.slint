@@ -1018,6 +1018,7 @@ export component MainWindow inherits Window {
                                             Text { text: p.name; color: Theme.text; font-size: 14px; font-weight: 700; overflow: elide; }
                                             Text { text: p.detail; color: Theme.muted; font-size: 12px; overflow: elide; }
                                         }
+                                        Btn { text: "지금 백업"; kind: 1; y: 11px; clicked => { root.delete-pending = ""; root.dismiss-completed(); root.run-backup(p.id); } }
                                         Btn { text: "설정 수정"; y: 11px; clicked => { root.delete-pending = ""; root.edit-profile(p.id); } }
                                         Btn {
                                             text: root.delete-pending == p.id ? "정말 삭제" : "삭제";
