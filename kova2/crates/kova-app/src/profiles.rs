@@ -73,18 +73,21 @@ pub(crate) fn apply_schedule_mode(
     }
 }
 
-/// 마법사: 이름·보존 기본값으로 프로파일을 만들고 매일 02:00 자동 백업을 켠 뒤 바로 한 번 백업한다.
+/// 스마트 백업 전용 프로필 id/이름(사용자 정의 프로필과 구분).
+const SMART_PROFILE_ID: &str = "prof_smart";
+const SMART_PROFILE_NAME: &str = "스마트 백업";
+
+/// 스마트 백업: 이름·보존 기본값으로 프로파일을 만들고 매일 02:00 자동 백업을 켠 뒤 바로 한 번 백업한다.
 fn quick_start(weak: slint::Weak<MainWindow>, srcs: &str, repo: &str) -> Result<String, String> {
     let store = ConfigStore::new(kova_service::default_config_dir());
     let all = store.profiles();
-    let id = format!(
-        "prof_{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
-    );
-    let p = kova_core::profile_form::build(None, &id, "내 백업", srcs, repo, "30", "60", &all)
+    // 스마트 백업은 항상 자기 전용 프로필만 쓴다. 사용자 정의 프로필은 건드리지도 실행하지도 않는다.
+    if all.iter().any(|p| p.id == SMART_PROFILE_ID) {
+        send(weak, "backup", SMART_PROFILE_ID.to_string());
+        return Ok(SMART_PROFILE_ID.to_string());
+    }
+    let id = SMART_PROFILE_ID.to_string();
+    let p = kova_core::profile_form::build(None, &id, SMART_PROFILE_NAME, srcs, repo, "30", "60", &all)
         .and_then(|p| {
             kova_core::profile_form::apply_schedule(p, true, true, "02:00", DEFAULT_EXCLUDES)
         })
