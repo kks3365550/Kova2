@@ -87,11 +87,12 @@ fn quick_start(weak: slint::Weak<MainWindow>, srcs: &str, repo: &str) -> Result<
         return Ok(SMART_PROFILE_ID.to_string());
     }
     let id = SMART_PROFILE_ID.to_string();
-    let p = kova_core::profile_form::build(None, &id, SMART_PROFILE_NAME, srcs, repo, "30", "60", &all)
-        .and_then(|p| {
-            kova_core::profile_form::apply_schedule(p, true, true, "02:00", DEFAULT_EXCLUDES)
-        })
-        .and_then(|p| kova_core::profile_form::apply_keep(p, "0", "0"))?;
+    let p =
+        kova_core::profile_form::build(None, &id, SMART_PROFILE_NAME, srcs, repo, "30", "60", &all)
+            .and_then(|p| {
+                kova_core::profile_form::apply_schedule(p, true, true, "02:00", DEFAULT_EXCLUDES)
+            })
+            .and_then(|p| kova_core::profile_form::apply_keep(p, "0", "0"))?;
     store
         .upsert(p.clone())
         .map_err(|e| format!("저장 실패: {e}"))?;
