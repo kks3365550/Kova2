@@ -961,10 +961,19 @@ export component MainWindow inherits Window {
                                 }
                             }
 
+                            if root.sel-mode == 2 && root.profiles.length > 0: VerticalLayout {
+                                alignment: center;
+                                Btn {
+                                    text: "프로파일 관리";
+                                    height: 46px;
+                                    clicked => { root.page = 1; }
+                                }
+                            }
+
                             VerticalLayout {
                                 alignment: center;
                                 Btn {
-                                    text: root.sel-mode == 0 ? "스마트 백업 시작 →" : (root.sel-mode == 1 ? "PC 전체 통백업 설정 →" : "사용자 맞춤 설정 →");
+                                    text: root.sel-mode == 0 ? "스마트 백업 시작 →" : (root.sel-mode == 1 ? "PC 전체 통백업 설정 →" : (root.profiles.length == 0 ? "사용자 맞춤 설정 →" : (root.profiles.length == 1 ? "▶ 맞춤형 백업 지금 실행" : "▶ 맞춤형 백업 선택·실행")));
                                     kind: 1;
                                     height: 46px;
                                     min-width: 190px;
@@ -974,6 +983,9 @@ export component MainWindow inherits Window {
                                             root.quick-start(root.known-folder("documents") + ";" + root.known-folder("pictures") + ";" + root.known-folder("desktop"), root.wz-repo);
                                         } else if root.sel-mode == 1 {
                                             root.page = 4;
+                                        } else if root.profiles.length == 1 {
+                                            root.dismiss-completed();
+                                            root.run-backup(root.profiles[0].id);
                                         } else {
                                             root.page = 1;
                                         }

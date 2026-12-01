@@ -787,7 +787,7 @@ pub(crate) fn wire(w: &MainWindow, banner_gen: &Arc<AtomicU64>) {
                             if let Some(w) = weak.upgrade() {
                                 w.set_form_id(p.id.into());
                             }
-                            "저장했습니다".to_string()
+                            "저장했습니다. 홈 화면의 \"사용자 정의 맞춤\" 카드를 고르면 바로 실행할 수 있어요.".to_string()
                         }
                         Err(e) => format!("저장 실패: {e}"),
                     },
