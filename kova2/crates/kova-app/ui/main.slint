@@ -964,7 +964,7 @@ export component MainWindow inherits Window {
                             if root.sel-mode == 2 && root.profiles.length > 0: VerticalLayout {
                                 alignment: center;
                                 Btn {
-                                    text: "프로파일 관리";
+                                    text: "⚙ 설정·프로파일 관리";
                                     height: 46px;
                                     clicked => { root.page = 1; }
                                 }
@@ -983,11 +983,38 @@ export component MainWindow inherits Window {
                                             root.quick-start(root.known-folder("documents") + ";" + root.known-folder("pictures") + ";" + root.known-folder("desktop"), root.wz-repo);
                                         } else if root.sel-mode == 1 {
                                             root.page = 4;
+                                        } else if root.profiles.length == 0 {
+                                            root.page = 1;
                                         } else if root.profiles.length == 1 {
                                             root.dismiss-completed();
                                             root.run-backup(root.profiles[0].id);
                                         } else {
-                                            root.page = 1;
+                                            custom-pick.show();
+                                        }
+                                    }
+                                }
+                                custom-pick := PopupWindow {
+                                    x: -150px;
+                                    y: -(min(root.profiles.length, 6) * 42px + 52px);
+                                    width: 340px;
+                                    height: min(root.profiles.length, 6) * 42px + 44px;
+                                    Rectangle { background: Theme.card; border-radius: 10px; border-width: 1px; border-color: Theme.line; }
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 2px;
+                                        Text { text: "실행할 맞춤형 백업을 고르세요"; color: Theme.muted; font-size: 12px; height: 28px; vertical-alignment: center; }
+                                        for p in root.profiles: Rectangle {
+                                            height: 40px;
+                                            border-radius: 6px;
+                                            background: pa.has-hover ? Theme.bg-subtle : transparent;
+                                            Text { x: 10px; width: parent.width - 20px; text: "▶ " + p.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                                            pa := TouchArea {
+                                                clicked => {
+                                                    root.dismiss-completed();
+                                                    root.run-backup(p.id);
+                                                    custom-pick.close();
+                                                }
+                                            }
                                         }
                                     }
                                 }
