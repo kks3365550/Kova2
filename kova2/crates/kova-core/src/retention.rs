@@ -349,10 +349,21 @@ pub fn delete_snapshot(repo: &Path, id: &str) -> Result<String, String> {
         let _ = h.delete_snapshot_record(id);
     }
     match crate::gc::prune_orphans(repo, crate::gc::DEFAULT_MIN_AGE_SECS) {
-        Ok(g) => Ok(format!(
-            "스냅샷을 지웠습니다 (정리된 공간 {:.1} MB)",
-            g.freed_bytes as f64 / (1024.0 * 1024.0)
-        )),
+        Ok(g) => {
+            let mut msg = format!(
+                "스냅샷을 지웠습니다 (정리된 공간 {:.1} MB)",
+                g.freed_bytes as f64 / (1024.0 * 1024.0)
+            );
+            if g.kept_young > 0 {
+                msg.push_str(&format!(
+                    ". 1시간 안에 만든 조각 {}개는 안전을 위해 남겼습니다. 1시간 뒤 [저장소 정리]로 비울 수 있습니다",
+                    g.kept_young
+                ));
+            } else if g.freed_bytes == 0 {
+                msg.push_str(". 남은 스냅샷이 같은 데이터를 쓰고 있어 줄어든 공간이 없습니다");
+            }
+            Ok(msg)
+        }
         Err(e) => Ok(format!(
             "스냅샷을 지웠습니다 (쓰지 않는 블롭 정리 실패: {e})"
         )),

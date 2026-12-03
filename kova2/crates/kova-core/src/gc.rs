@@ -130,9 +130,6 @@ fn prune_packs(repo: &Path, live: &HashSet<String>, min_age_secs: u64, res: &mut
         let Some((entries, 0)) = pack::read_idx_checked(repo, &id) else {
             continue;
         };
-        if entries.iter().any(|(h, _)| live.contains(h)) {
-            continue;
-        }
         let (pp, ip) = (pack::pack_file(repo, &id), pack::idx_file(repo, &id));
         let Ok(meta) = fs::metadata(&pp) else {
             continue;
@@ -142,8 +139,17 @@ fn prune_packs(repo: &Path, live: &HashSet<String>, min_age_secs: u64, res: &mut
             .ok()
             .and_then(|m| now.duration_since(m).ok())
             .is_none_or(|age| age < Duration::from_secs(min_age_secs));
+        let dead = entries.iter().filter(|(h, _)| !live.contains(h)).count();
+        if dead == 0 {
+            continue;
+        }
         if young {
-            res.kept_young += entries.len();
+            res.kept_young += dead;
+            continue;
+        }
+        if dead < entries.len() {
+            // 일부만 고아인 팩: 살아 있는 블롭만 새 팩에 옮겨 쓰고 옛 팩을 지운다
+            repack_partial(repo, &id, &entries, live, meta.len(), res);
             continue;
         }
         let idx_len = fs::metadata(&ip).map_or(0, |m| m.len());
@@ -158,6 +164,59 @@ fn prune_packs(repo: &Path, live: &HashSet<String>, min_age_secs: u64, res: &mut
         }
     }
     prune_pack_leftovers(repo, min_age_secs, res);
+}
+
+/// 살아 있는 블롭만 새 팩으로 옮긴다. 새 팩을 다시 읽어 바이트가 같을 때만 옛 색인·팩을 지운다.
+/// 어느 단계에서 끊겨도 옛 팩이나 새 팩 중 하나는 완전하다(같은 블롭이 둘 다 있어도 읽기에는 문제없다).
+fn repack_partial(
+    repo: &Path,
+    id: &str,
+    entries: &[(String, kova_engine::pack::PackEntry)],
+    live: &HashSet<String>,
+    old_pack_len: u64,
+    res: &mut GcResult,
+) {
+    use kova_engine::pack;
+    let mut items: Vec<(String, Vec<u8>)> = Vec::new();
+    for (h, e) in entries.iter().filter(|(h, _)| live.contains(h)) {
+        match pack::read_entry(repo, e) {
+            Ok(b) => items.push((h.clone(), b)),
+            Err(_) => return, // 읽지 못한 블롭이 있으면 옛 팩을 그대로 둔다
+        }
+    }
+    let (pp, ip) = (pack::pack_file(repo, id), pack::idx_file(repo, id));
+    let readonly = fs::metadata(&pp).is_ok_and(|m| m.permissions().readonly());
+    let Ok(new_id) = pack::write_pack(repo, &items) else {
+        return;
+    };
+    let verified = pack::read_idx(repo, &new_id).is_some_and(|ne| {
+        ne.len() == items.len()
+            && ne.iter().zip(items.iter()).all(|((h, e), (ih, ib))| {
+                h == ih && pack::read_entry(repo, e).is_ok_and(|b| &b == ib)
+            })
+    });
+    let (np, ni) = (
+        pack::pack_file(repo, &new_id),
+        pack::idx_file(repo, &new_id),
+    );
+    if !verified {
+        let _ = fs::remove_file(&ni);
+        let _ = fs::remove_file(&np);
+        return;
+    }
+    if readonly {
+        crate::worm::protect_file(&np, false);
+        crate::worm::protect_file(&ni, false);
+    }
+    let new_len =
+        fs::metadata(&np).map_or(0, |m| m.len()) + fs::metadata(&ni).map_or(0, |m| m.len());
+    let idx_len = fs::metadata(&ip).map_or(0, |m| m.len());
+    if crate::worm::remove_protected(&ip).is_ok() {
+        res.deleted_blobs += entries.len() - items.len();
+        if crate::worm::remove_protected(&pp).is_ok() {
+            res.freed_bytes += (old_pack_len + idx_len).saturating_sub(new_len);
+        }
+    }
 }
 
 /// 색인 없는 팩(삭제 실패·중단된 쓰기의 잔재)과 `*.pack.tmp`/`*.idx.tmp` 임시 파일 중 오래된 것을 지운다.
@@ -244,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn pack_is_removed_only_when_every_blob_in_it_is_orphan() {
+    fn dead_pack_is_removed_and_partly_dead_pack_is_rewritten() {
         let d = repo_with(&[], &["aa01"]);
         let live_pack = kova_engine::pack::write_pack(
             d.path(),
@@ -265,8 +324,19 @@ mod tests {
         let young = prune_orphans(d.path(), 3600).unwrap();
         assert_eq!(young.deleted_blobs, 0);
         let r = prune_orphans(d.path(), 0).unwrap();
-        assert_eq!(r.deleted_blobs, 2);
-        assert!(kova_engine::pack::pack_file(d.path(), &live_pack).exists());
+        assert_eq!(r.deleted_blobs, 3);
+        assert!(r.freed_bytes > 0);
+        // 일부만 고아인 팩은 살아 있는 블롭만 담은 새 팩으로 바뀐다
+        assert!(!kova_engine::pack::pack_file(d.path(), &live_pack).exists());
+        let packs = kova_engine::pack::pack_ids(d.path());
+        assert_eq!(packs.len(), 1);
+        let entries = kova_engine::pack::read_idx(d.path(), &packs[0]).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "aa01");
+        assert_eq!(
+            kova_engine::pack::read_entry(d.path(), &entries[0].1).unwrap(),
+            b"x"
+        );
         assert!(!kova_engine::pack::pack_file(d.path(), &dead_pack).exists());
         assert!(!kova_engine::pack::idx_file(d.path(), &dead_pack).exists());
     }
