@@ -60,4 +60,4 @@ cargo test --workspace
 
 ## 라이선스
 
-[LICENSE](LICENSE)를 참고하세요.
+[LICENSE](LICENSE)(MIT)를 참고하세요. 화면은 [Slint](https://slint.dev/)로 만들었고, 제3자 구성요소의 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다. 이용 책임은 [DISCLAIMER.md](DISCLAIMER.md)를 읽어 주세요.
