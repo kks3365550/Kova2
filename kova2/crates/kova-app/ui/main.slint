@@ -1,4 +1,4 @@
-﻿import { ListView, ScrollView } from "std-widgets.slint";
+﻿import { ListView, ScrollView, AboutSlint } from "std-widgets.slint";
 import {
     PickBus,
     Theme,
@@ -2770,6 +2770,9 @@ export component MainWindow inherits Window {
                                     Rectangle { horizontal-stretch: 1; }
                                 }
                                 if root.update-text != "": Text { text: root.update-text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                                Rectangle { height: 1px; background: Theme.muted.with-alpha(0.25); }
+                                Hint { text: "이 프로그램은 MIT 라이선스이며 화면은 Slint로 만들었습니다. 이용 책임과 제3자 라이선스는 저장소의 DISCLAIMER.md, THIRD_PARTY_NOTICES.md를 참고하세요."; }
+                                AboutSlint { height: 110px; }
                             }
                         }
 
