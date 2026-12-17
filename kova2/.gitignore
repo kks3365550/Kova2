@@ -1,1 +1,5 @@
 target/
+
+# 내부 문서(공개 금지)
+WORKLOG.md
+BUGAUDIT_*.md
