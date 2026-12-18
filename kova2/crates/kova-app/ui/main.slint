@@ -312,6 +312,9 @@ export component MainWindow inherits Window {
     in property <string> update-text;
     in-out property <string> update-available;
     in-out property <bool> update-busy;
+    // 새 버전 변경 내용(CHANGELOG 발췌)과 펼침 상태
+    in-out property <string> update-notes;
+    in-out property <bool> update-notes-open;
     callback save-offsite(string, string);
     callback connect-gdrive();
     callback disconnect-gdrive();
@@ -778,6 +781,13 @@ export component MainWindow inherits Window {
                                 height: 28px;
                                 clicked => { root.install-update(); }
                             }
+                            if !root.update-busy && root.update-notes != "": Btn {
+                                horizontal-stretch: 0;
+                                text: root.update-notes-open ? "변경 내용 접기" : "변경 내용";
+                                kind: 2;
+                                height: 28px;
+                                clicked => { root.update-notes-open = !root.update-notes-open; }
+                            }
                             if !root.update-busy: Btn {
                                 horizontal-stretch: 0;
                                 text: "나중에";
@@ -785,6 +795,12 @@ export component MainWindow inherits Window {
                                 height: 28px;
                                 clicked => { root.update-available = ""; }
                             }
+                        }
+                        if root.update-notes-open && root.update-notes != "": Text {
+                            text: root.update-notes;
+                            color: Theme.text;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
                         if root.update-busy && root.update-text != "": Text {
                             text: root.update-text;
