@@ -310,6 +310,8 @@ export component MainWindow inherits Window {
     callback restore-volume(string, string, string);
     callback install-update();
     in property <string> update-text;
+    in-out property <string> update-available;
+    in-out property <bool> update-busy;
     callback save-offsite(string, string);
     callback connect-gdrive();
     callback disconnect-gdrive();
@@ -745,6 +747,49 @@ export component MainWindow inherits Window {
                                 tone: Theme.accent;
                                 height: 8px;
                             }
+                        }
+                    }
+                }
+
+                // 새 버전 알림 배너(모든 화면 공통)
+                if root.update-available != "": Card {
+                    vertical-stretch: 0;
+                    border-color: Theme.accent;
+                    border-width: 1px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: "⬆ " + root.update-available;
+                                color: Theme.accent;
+                                font-size: 14px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            if !root.update-busy: Btn {
+                                horizontal-stretch: 0;
+                                text: "지금 업데이트";
+                                kind: 1;
+                                height: 28px;
+                                clicked => { root.install-update(); }
+                            }
+                            if !root.update-busy: Btn {
+                                horizontal-stretch: 0;
+                                text: "나중에";
+                                kind: 2;
+                                height: 28px;
+                                clicked => { root.update-available = ""; }
+                            }
+                        }
+                        if root.update-busy && root.update-text != "": Text {
+                            text: root.update-text;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
                     }
                 }
