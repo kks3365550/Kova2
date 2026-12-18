@@ -6,6 +6,56 @@ use slint::ComponentHandle;
 
 const UPDATE_BASE: &str = "https://github.com";
 const UPDATE_REPO: &str = "kks3365550/Kova";
+const RAW_BASE: &str = "https://raw.githubusercontent.com";
+/// 배너에 보여 줄 변경 내용의 최대 글자 수.
+const NOTES_MAX_CHARS: usize = 1500;
+
+/// CHANGELOG.md 에서 `current` 보다 새롭고 `latest` 이하인 버전 섹션을 사람이 읽기 좋은 글로 뽑는다.
+pub(crate) fn changelog_since(md: &str, current: &str, latest: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut keep = false;
+    for line in md.lines() {
+        let l = line.trim_end();
+        if let Some(h) = l.strip_prefix("## [") {
+            let ver = h.split(']').next().unwrap_or("");
+            keep = ver.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && kova_core::update::is_newer(ver, current)
+                && !kova_core::update::is_newer(ver, latest);
+            if keep {
+                out.push(format!("v{ver}"));
+            }
+        } else if keep {
+            if let Some(h) = l.strip_prefix("### ") {
+                out.push(format!("[{h}]"));
+            } else if let Some(item) = l.strip_prefix("- ") {
+                out.push(format!("• {item}"));
+            } else if !l.trim().is_empty() {
+                out.push(format!("  {}", l.trim()));
+            }
+        }
+    }
+    let text = out.join("\n");
+    if text.chars().count() > NOTES_MAX_CHARS {
+        let cut: String = text.chars().take(NOTES_MAX_CHARS).collect();
+        format!("{cut}…")
+    } else {
+        text
+    }
+}
+
+/// 새 버전 태그의 CHANGELOG.md 를 받아 변경 내용을 배너에 채운다(받지 못하면 비워 둔다).
+fn push_notes(weak: &slint::Weak<MainWindow>, tag: &str, current: &str) {
+    let url = format!("{RAW_BASE}/{UPDATE_REPO}/{tag}/CHANGELOG.md");
+    let notes = kova_core::fetch::download(&url, 512 * 1024)
+        .map(|b| changelog_since(&String::from_utf8_lossy(&b), current, tag))
+        .unwrap_or_default();
+    let w2 = weak.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(w) = w2.upgrade() {
+            w.set_update_notes(notes.into());
+        }
+    });
+}
 
 /// 최신 버전 조회만 한다.
 pub(crate) fn check_update(weak: slint::Weak<MainWindow>) {
@@ -21,6 +71,7 @@ pub(crate) fn check_update(weak: slint::Weak<MainWindow>) {
                         w.set_update_available(banner.into());
                     }
                 });
+                push_notes(&weak, &tag, current);
                 msg
             }
             Ok(tag) => format!("최신입니다 (최신 {tag}, 현재 {current})"),
@@ -44,12 +95,14 @@ pub(crate) fn check_update_silent(weak: slint::Weak<MainWindow>) {
                     "새 버전 {tag} 이(가) 출시되었습니다 (현재 {current}) — 환경설정 > '클라우드 & 알림' 탭에서도 설치할 수 있습니다"
                 );
                 let banner = format!("새 버전 {tag} 이(가) 출시되었습니다 (현재 {current})");
+                let w2 = weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(w) = weak.upgrade() {
+                    if let Some(w) = w2.upgrade() {
                         w.set_update_text(msg.into());
                         w.set_update_available(banner.into());
                     }
                 });
+                push_notes(&weak, &tag, current);
             }
         }
     });
