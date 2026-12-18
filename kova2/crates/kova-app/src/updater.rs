@@ -13,7 +13,15 @@ pub(crate) fn check_update(weak: slint::Weak<MainWindow>) {
         let current = env!("CARGO_PKG_VERSION");
         let text = match kova_core::fetch::latest_tag(UPDATE_BASE, UPDATE_REPO) {
             Ok(tag) if kova_core::update::is_newer(&tag, current) => {
-                format!("새 버전 {tag} 이(가) 있습니다 (현재 {current})")
+                let msg = format!("새 버전 {tag} 이(가) 있습니다 (현재 {current})");
+                let banner = msg.clone();
+                let w2 = weak.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(w) = w2.upgrade() {
+                        w.set_update_available(banner.into());
+                    }
+                });
+                msg
             }
             Ok(tag) => format!("최신입니다 (최신 {tag}, 현재 {current})"),
             Err(e) => format!("확인 실패: {e}"),
@@ -33,11 +41,13 @@ pub(crate) fn check_update_silent(weak: slint::Weak<MainWindow>) {
         if let Ok(tag) = kova_core::fetch::latest_tag(UPDATE_BASE, UPDATE_REPO) {
             if kova_core::update::is_newer(&tag, current) {
                 let msg = format!(
-                    "새 버전 {tag} 이(가) 출시되었습니다 (현재 {current}) — 환경설정 > '클라우드 & 알림' 탭에서 설치 가능"
+                    "새 버전 {tag} 이(가) 출시되었습니다 (현재 {current}) — 환경설정 > '클라우드 & 알림' 탭에서도 설치할 수 있습니다"
                 );
+                let banner = format!("새 버전 {tag} 이(가) 출시되었습니다 (현재 {current})");
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(w) = weak.upgrade() {
                         w.set_update_text(msg.into());
+                        w.set_update_available(banner.into());
                     }
                 });
             }
@@ -145,6 +155,7 @@ pub(crate) fn install_update(weak: slint::Weak<MainWindow>, gate: BusyGate) {
     };
     if let Some(w) = weak.upgrade() {
         w.set_update_text("업데이트 확인 및 설치 준비 중…".into());
+        w.set_update_busy(true);
     }
     let exe_path = std::env::current_exe().unwrap_or_default();
     std::thread::spawn(move || {
@@ -192,6 +203,10 @@ pub(crate) fn install_update(weak: slint::Weak<MainWindow>, gate: BusyGate) {
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(w) = weak.upgrade() {
                 w.set_update_text(text.into());
+                w.set_update_busy(false);
+                if installed {
+                    w.set_update_available("".into());
+                }
             }
             if restarted {
                 let _ = slint::quit_event_loop();
