@@ -275,9 +275,7 @@ pub(crate) fn atomic_write_shared(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-/// 프로세스 안팎(서비스·앱·여러 스레드) 읽기-수정-쓰기를 직렬화하는 파일 잠금. 놓으면(drop) 풀린다.
-/// 잠금 파일을 열 수 없으면(권한 등) None — 이 경우 저장 자체도 대개 실패하므로 잠금 없이 진행한다.
-pub(crate) fn lock_shared(lock_path: &Path) -> Option<fs::File> {
+fn open_lock_file(lock_path: &Path) -> Option<fs::File> {
     if let Some(p) = lock_path.parent() {
         let _ = fs::create_dir_all(p);
     }
@@ -290,7 +288,23 @@ pub(crate) fn lock_shared(lock_path: &Path) -> Option<fs::File> {
         .or_else(|_| fs::File::open(lock_path))
         .ok()?;
     grant_users_modify_once(lock_path);
+    Some(f)
+}
+
+/// 프로세스 안팎(서비스·앱·여러 스레드) 읽기-수정-쓰기를 직렬화하는 파일 잠금. 놓으면(drop) 풀린다.
+/// 잠금 파일을 열 수 없으면(권한 등) None — 이 경우 저장 자체도 대개 실패하므로 잠금 없이 진행한다.
+pub(crate) fn lock_shared(lock_path: &Path) -> Option<fs::File> {
+    let f = open_lock_file(lock_path)?;
     f.lock().ok()?;
+    Some(f)
+}
+
+/// 읽기 전용 공유 잠금. 읽기끼리는 겹칠 수 있고, 저장(`lock_shared`) 중에는 교체가 끝날 때까지 기다린다.
+/// Windows 에서 ReplaceFileW 로 파일을 바꾸는 순간에 읽으면 공유 위반·파일 없음으로 실패할 수 있어서다.
+/// 같은 스레드가 이미 쓰기 잠금을 쥔 채 부르면 교착되므로, 잠금을 쥔 저장 경로 안에서는 쓰지 않는다.
+fn lock_for_read(lock_path: &Path) -> Option<fs::File> {
+    let f = open_lock_file(lock_path)?;
+    f.lock_shared().ok()?;
     Some(f)
 }
 
@@ -355,12 +369,18 @@ impl ConfigStore {
     fn lock(&self) -> Option<fs::File> {
         lock_shared(&self.dir.join(".config.lock"))
     }
+    /// 읽기용 공유 잠금. 저장 경로(`lock()` 을 쥔 곳) 안에서는 부르지 않는다.
+    fn read_lock(&self) -> Option<fs::File> {
+        lock_for_read(&self.dir.join(".config.lock"))
+    }
 
     pub fn settings(&self) -> Settings {
+        let _g = self.read_lock();
         read_json(&self.settings_path()).unwrap_or_default()
     }
     /// 설정 읽기. 파일이 없으면 기본값, 읽기 실패·손상이면 오류.
     pub fn try_settings(&self) -> io::Result<Settings> {
+        let _g = self.read_lock();
         Ok(try_read_json(&self.settings_path())?.unwrap_or_default())
     }
     /// 저장. 기존 파일을 읽지 못하거나 손상돼 있으면 덮어쓰지 않고 거부한다(손상 파일은 .bak 으로 보존).
@@ -373,10 +393,16 @@ impl ConfigStore {
         )
     }
     pub fn profiles(&self) -> Vec<Profile> {
+        let _g = self.read_lock();
         read_json(&self.profiles_path()).unwrap_or_default()
     }
     /// 프로파일 읽기. 파일이 없으면 빈 목록, 읽기 실패·손상이면 오류(빈 목록으로 착각해 덮어쓰지 않게).
     pub fn try_profiles(&self) -> io::Result<Vec<Profile>> {
+        let _g = self.read_lock();
+        self.try_profiles_unlocked()
+    }
+    /// 잠금 없이 읽기. 이미 `lock()` 을 쥔 저장 경로 전용.
+    fn try_profiles_unlocked(&self) -> io::Result<Vec<Profile>> {
         Ok(try_read_json(&self.profiles_path())?.unwrap_or_default())
     }
     fn write_profiles(&self, p: &[Profile]) -> io::Result<()> {
@@ -388,7 +414,7 @@ impl ConfigStore {
     /// 저장. 기존 파일을 읽지 못하거나 손상돼 있으면 덮어쓰지 않고 거부한다.
     pub fn save_profiles(&self, p: &[Profile]) -> io::Result<()> {
         let _g = self.lock();
-        self.try_profiles()?;
+        self.try_profiles_unlocked()?;
         self.write_profiles(p)
     }
     pub fn get(&self, id: &str) -> Option<Profile> {
@@ -397,7 +423,7 @@ impl ConfigStore {
     /// 같은 id 가 있으면 교체, 없으면 추가. 읽기-수정-쓰기를 파일 잠금으로 직렬화한다.
     pub fn upsert(&self, prof: Profile) -> io::Result<()> {
         let _g = self.lock();
-        let mut all = self.try_profiles()?;
+        let mut all = self.try_profiles_unlocked()?;
         match all.iter_mut().find(|p| p.id == prof.id) {
             Some(slot) => *slot = prof,
             None => all.push(prof),
@@ -406,7 +432,7 @@ impl ConfigStore {
     }
     pub fn delete(&self, id: &str) -> io::Result<bool> {
         let _g = self.lock();
-        let mut all = self.try_profiles()?;
+        let mut all = self.try_profiles_unlocked()?;
         let n = all.len();
         all.retain(|p| p.id != id);
         let removed = all.len() != n;
@@ -510,6 +536,37 @@ mod tests {
             .unwrap()
             .flatten()
             .any(|e| e.file_name().to_string_lossy().ends_with(".tmp")));
+    }
+
+    #[test]
+    fn reads_never_miss_a_profile_while_another_thread_saves() {
+        // Windows 에서 ReplaceFileW 교체 순간에 읽으면 실패해 get() 이 None 이 되던 경합(서비스 tick 시험이 가끔 실패)
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_path_buf();
+        ConfigStore::new(&dir)
+            .upsert(Profile::new("a", "A"))
+            .unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let w = {
+            let (dir, stop) = (dir.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let st = ConfigStore::new(&dir);
+                let mut i = 0u64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let mut p = st.get("a").unwrap();
+                    p.extra.insert("n".into(), i.into());
+                    st.upsert(p).unwrap();
+                    i += 1;
+                }
+            })
+        };
+        let st = ConfigStore::new(&dir);
+        for _ in 0..500 {
+            assert!(st.get("a").is_some());
+            assert!(st.try_profiles().is_ok());
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        w.join().unwrap();
     }
 
     #[test]
