@@ -323,6 +323,7 @@ export component MainWindow inherits Window {
     in-out property <int> page: 0;
     in-out property <bool> advanced: false;
     callback known-folder(string) -> string;
+    callback merge-exclude(string, string) -> string;
     callback quick-start(string, string);
     in-out property <string> wz-src: "";
     in property <[string]> wz-list;
@@ -1266,19 +1267,19 @@ export component MainWindow inherits Window {
                                     Btn {
                                         text: "+ 임시파일 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "*.tmp;*.temp;*.swp;~$*";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "*.tmp;*.temp;*.swp;~$*");
                                         }
                                     }
                                     Btn {
                                         text: "+ 빌드/git 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "node_modules;.git;target;*.obj;*.pdb";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "node_modules;.git;target;*.obj;*.pdb");
                                         }
                                     }
                                     Btn {
                                         text: "+ 휴지통/가상머신 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "$RECYCLE.BIN;*.vmdk;*.vdi;*.vhdx";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "$RECYCLE.BIN;*.vmdk;*.vdi;*.vhdx");
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }

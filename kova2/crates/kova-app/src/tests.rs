@@ -766,3 +766,14 @@ fn eta_text_estimates_remaining_time_and_stays_quiet_when_unsure() {
     assert_eq!(eta_text(3600, 10), "약 9시간 남음");
     assert_eq!(eta_text(3600, 40), "약 1시간 30분 남음");
 }
+
+#[test]
+fn merge_patterns_skips_duplicates() {
+    use crate::util::merge_patterns;
+    assert_eq!(merge_patterns("", "*.tmp;*.swp"), "*.tmp;*.swp");
+    assert_eq!(
+        merge_patterns("*.tmp;.git", "*.TMP;*.swp;.git"),
+        "*.tmp;.git;*.swp"
+    );
+    assert_eq!(merge_patterns("a;b", "a;b"), "a;b");
+}
