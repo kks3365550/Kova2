@@ -105,6 +105,18 @@ pub(crate) fn known_folder(kind: &str) -> String {
     }
 }
 
+/// 제외 패턴 목록(`;` 구분)에 새 패턴을 덧붙이되, 이미 있는 패턴은 대소문자 구분 없이 건너뛴다.
+pub(crate) fn merge_patterns(current: &str, add: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for p in current.split(';').chain(add.split(';')) {
+        let p = p.trim();
+        if !p.is_empty() && !out.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+            out.push(p);
+        }
+    }
+    out.join(";")
+}
+
 /// 알림 한 줄 요약: 길면 앞부분만 보이고 "…"로 줄인다(전체는 행을 눌러 펼친다).
 pub(crate) fn shorten_alert(s: &str) -> String {
     const MAX: usize = 90;

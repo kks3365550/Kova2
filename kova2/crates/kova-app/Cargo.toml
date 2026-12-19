@@ -1,6 +1,6 @@
 [package]
 name = "kova-app"
-version = "3.19.11"
+version = "3.19.14"
 edition = "2021"
 
 [dependencies]

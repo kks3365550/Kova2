@@ -15,7 +15,33 @@ permissions:
   contents: read
 
 jobs:
+  # K12 로컬 스크립트(installer/release_local.ps1 -Publish)가 이미 파일을 올린 태그는 다시 빌드하지 않는다
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.c.outputs.skip }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then tag="$INPUT_TAG"; else tag="$REF_NAME"; fi
+          names="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          if echo "$names" | grep -qx "release_$tag.zip" && echo "$names" | grep -qx "release_$tag.zip.sig" && echo "$names" | grep -qx "Kova2_Setup_$tag.exe" && echo "$names" | grep -qx "SHA256SUMS.txt"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$tag 릴리스에 파일이 이미 있어 빌드를 건너뜁니다."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -31,6 +57,8 @@ jobs:
             ~/.cargo/git
             kova2/target
           key: kova2-release-${{ hashFiles('kova2/Cargo.lock') }}
+          restore-keys: |
+            kova2-release-
 
       - name: Resolve Release Tag
         env:
@@ -46,11 +74,22 @@ jobs:
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Release tag: $tag"
 
+      # clippy·test 는 PR 검사(kova2.yml)에서 이미 통과한 코드라 릴리스에서는 다시 돌리지 않는다
+
+      - name: Check Version Consistency
+        run: |
+          # 빌드·시험(수 분) 전에 버전 빠뜨림을 잡는다: 태그 = Kova2.iss 버전 = CHANGELOG 항목
+          $ErrorActionPreference = "Stop"
+          $ver = $env:RELEASE_TAG.TrimStart("v")
+          $iss = Get-Content "installer/Kova2.iss" -Raw
+          if ($iss -notmatch '#define MyAppVersion "([^"]+)"') { throw "MyAppVersion not found in Kova2.iss" }
+          if ($Matches[1] -ne $ver) { throw "Kova2.iss MyAppVersion $($Matches[1]) != tag $env:RELEASE_TAG" }
+          $log = Get-Content "../CHANGELOG.md" -Raw
+          if ($log -notmatch ("(?m)^## \[" + [regex]::Escape($ver) + "\]")) { throw "CHANGELOG.md has no [$ver] section" }
+          Write-Host "Version OK: $ver"
+
       - name: Format
         run: cargo fmt --all -- --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: PowerShell Syntax Check
         run: |
@@ -74,9 +113,6 @@ jobs:
             }
             Write-Host "OK: $rel"
           }
-
-      - name: Test
-        run: cargo test --workspace --locked
 
       - name: Build Release Binaries
         run: cargo build --release -p kova-app -p kova-service -p kova-pe --locked
@@ -188,6 +224,11 @@ jobs:
           fi
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v4
         with:
           name: kova2-release-${{ env.RELEASE_TAG }}
@@ -219,6 +260,20 @@ jobs:
               echo "::notice::$RELEASE_TAG 릴리스에 모든 파일이 이미 있어 변경하지 않습니다."
             fi
           else
-            gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" --generate-notes \
+            # 릴리스 노트는 CHANGELOG.md 의 해당 버전 항목을 쓰고, 없으면 자동 생성 노트를 쓴다
+            ver="${RELEASE_TAG#v}"
+            awk -v h="## [$ver]" 'index($0,h)==1{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+            if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+            gh release create "$RELEASE_TAG" "${files[@]}" --title "$RELEASE_TAG" "${notes[@]}" \
               --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: Sync main (fast-forward, best effort)
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'kova-pe'
+        run: |
+          # main 이 kova-pe 의 조상일 때만 빨리 감기. 보호 규칙·분기 때문에 실패해도 릴리스는 이미 게시됐으므로 경고만 남긴다.
+          if gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/main" -f sha="$GITHUB_SHA" -F force=false >/dev/null 2>&1; then
+            echo "main fast-forwarded to $GITHUB_SHA"
+          else
+            echo "::warning::main 을 빨리 감지 못했습니다(이미 최신이거나 분기됨). 필요하면 수동으로 맞추세요."
           fi
