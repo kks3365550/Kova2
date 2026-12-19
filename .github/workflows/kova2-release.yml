@@ -15,7 +15,33 @@ permissions:
   contents: read
 
 jobs:
+  # K12 로컬 스크립트(installer/release_local.ps1 -Publish)가 이미 파일을 올린 태그는 다시 빌드하지 않는다
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.c.outputs.skip }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then tag="$INPUT_TAG"; else tag="$REF_NAME"; fi
+          names="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          if echo "$names" | grep -qx "release_$tag.zip" && echo "$names" | grep -qx "release_$tag.zip.sig" && echo "$names" | grep -qx "Kova2_Setup_$tag.exe" && echo "$names" | grep -qx "SHA256SUMS.txt"; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$tag 릴리스에 파일이 이미 있어 빌드를 건너뜁니다."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: windows-latest
     defaults:
       run:
