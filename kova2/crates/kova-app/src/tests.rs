@@ -766,3 +766,31 @@ fn eta_text_estimates_remaining_time_and_stays_quiet_when_unsure() {
     assert_eq!(eta_text(3600, 10), "약 9시간 남음");
     assert_eq!(eta_text(3600, 40), "약 1시간 30분 남음");
 }
+
+#[test]
+fn merge_patterns_skips_duplicates() {
+    use crate::util::merge_patterns;
+    assert_eq!(merge_patterns("", "*.tmp;*.swp"), "*.tmp;*.swp");
+    assert_eq!(
+        merge_patterns("*.tmp;.git", "*.TMP;*.swp;.git"),
+        "*.tmp;.git;*.swp"
+    );
+    assert_eq!(merge_patterns("a;b", "a;b"), "a;b");
+}
+
+#[test]
+fn changelog_since_picks_only_newer_sections() {
+    let md = "# 변경 이력\n\n## [Unreleased]\n\n## [3.19.13]\n\n### 수정\n- 가\n\n## [3.19.12]\n\n### 개선\n- 나\n  이어짐\n\n## [3.19.11]\n\n### 개선\n- 다\n";
+    // 3.19.11 사용 중, 최신 v3.19.13 → 3.19.12, 3.19.13 두 섹션만(최신순 그대로)
+    let t = crate::updater::changelog_since(md, "3.19.11", "v3.19.13");
+    assert_eq!(
+        t,
+        "v3.19.13\n[수정]\n• 가\nv3.19.12\n[개선]\n• 나\n  이어짐"
+    );
+    // 최신 태그보다 위 섹션은 제외, 이미 최신이면 빈 글
+    assert_eq!(
+        crate::updater::changelog_since(md, "3.19.12", "v3.19.12"),
+        ""
+    );
+    assert!(!crate::updater::changelog_since(md, "3.19.10", "v3.19.12").contains("가"));
+}

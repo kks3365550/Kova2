@@ -310,6 +310,11 @@ export component MainWindow inherits Window {
     callback restore-volume(string, string, string);
     callback install-update();
     in property <string> update-text;
+    in-out property <string> update-available;
+    in-out property <bool> update-busy;
+    // 새 버전 변경 내용(CHANGELOG 발췌)과 펼침 상태
+    in-out property <string> update-notes;
+    in-out property <bool> update-notes-open;
     callback save-offsite(string, string);
     callback connect-gdrive();
     callback disconnect-gdrive();
@@ -321,6 +326,7 @@ export component MainWindow inherits Window {
     in-out property <int> page: 0;
     in-out property <bool> advanced: false;
     callback known-folder(string) -> string;
+    callback merge-exclude(string, string) -> string;
     callback quick-start(string, string);
     in-out property <string> wz-src: "";
     in property <[string]> wz-list;
@@ -745,6 +751,62 @@ export component MainWindow inherits Window {
                                 tone: Theme.accent;
                                 height: 8px;
                             }
+                        }
+                    }
+                }
+
+                // 새 버전 알림 배너(모든 화면 공통)
+                if root.update-available != "": Card {
+                    vertical-stretch: 0;
+                    border-color: Theme.accent;
+                    border-width: 1px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                text: "⬆ " + root.update-available;
+                                color: Theme.accent;
+                                font-size: 14px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                            if !root.update-busy: Btn {
+                                horizontal-stretch: 0;
+                                text: "지금 업데이트";
+                                kind: 1;
+                                height: 28px;
+                                clicked => { root.install-update(); }
+                            }
+                            if !root.update-busy && root.update-notes != "": Btn {
+                                horizontal-stretch: 0;
+                                text: root.update-notes-open ? "변경 내용 접기" : "변경 내용";
+                                kind: 2;
+                                height: 28px;
+                                clicked => { root.update-notes-open = !root.update-notes-open; }
+                            }
+                            if !root.update-busy: Btn {
+                                horizontal-stretch: 0;
+                                text: "나중에";
+                                kind: 2;
+                                height: 28px;
+                                clicked => { root.update-available = ""; }
+                            }
+                        }
+                        if root.update-notes-open && root.update-notes != "": Text {
+                            text: root.update-notes;
+                            color: Theme.text;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        if root.update-busy && root.update-text != "": Text {
+                            text: root.update-text;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
                     }
                 }
@@ -1221,19 +1283,19 @@ export component MainWindow inherits Window {
                                     Btn {
                                         text: "+ 임시파일 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "*.tmp;*.temp;*.swp;~$*";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "*.tmp;*.temp;*.swp;~$*");
                                         }
                                     }
                                     Btn {
                                         text: "+ 빌드/git 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "node_modules;.git;target;*.obj;*.pdb";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "node_modules;.git;target;*.obj;*.pdb");
                                         }
                                     }
                                     Btn {
                                         text: "+ 휴지통/가상머신 제외";
                                         clicked => {
-                                            root.form-exclude = root.form-exclude + (root.form-exclude == "" ? "" : ";") + "$RECYCLE.BIN;*.vmdk;*.vdi;*.vhdx";
+                                            root.form-exclude = root.merge-exclude(root.form-exclude, "$RECYCLE.BIN;*.vmdk;*.vdi;*.vhdx");
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }

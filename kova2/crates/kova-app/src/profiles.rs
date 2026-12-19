@@ -430,6 +430,7 @@ pub(crate) fn wire(w: &MainWindow, banner_gen: &Arc<AtomicU64>) {
     w.set_wz_repo(known_folder("backup").into());
     w.set_default_restore(known_folder("restore").into());
     w.on_known_folder(|k| known_folder(&k).into());
+    w.on_merge_exclude(|cur, add| crate::util::merge_patterns(&cur, &add).into());
 
     {
         let weak = w.as_weak();
